@@ -25,8 +25,6 @@ initTheme(undefined, false);
 // hardcoded keys (matching the installed extension UI convention).
 const ESC = "\u001b";
 const CTRL_C = "\u0003";
-const HOME = `${ESC}[H`; // tui.altScreen.top
-const END = `${ESC}[F`; // tui.altScreen.bottom
 const PAGE_DOWN = `${ESC}[6~`; // tui.select.pageDown
 const PAGE_UP = `${ESC}[5~`; // tui.select.pageUp
 const ARROW_DOWN = `${ESC}[B`; // tui.select.down
@@ -35,6 +33,18 @@ const ARROW_UP = `${ESC}[A`; // tui.select.up
 const theme = { fg: (_color, text) => text, bg: (_color, text) => text, bold: (text) => text };
 const fakeTui = { requestRender() {} };
 const keybindings = new KeybindingsManager(TUI_KEYBINDINGS);
+
+// tui.altScreen.top/bottom default to Home/End on pi 1.0.0 and Ctrl+Home/Ctrl+End
+// on 1.0.3, and pi-tui has no key-to-sequence encoder, so send whichever
+// candidate the installed defaults accept.
+const JUMP_SEQUENCES = { home: `${ESC}[H`, "ctrl+home": `${ESC}[1;5H`, end: `${ESC}[F`, "ctrl+end": `${ESC}[1;5F` };
+function seqFor(binding) {
+	const seq = Object.values(JUMP_SEQUENCES).find((candidate) => keybindings.matches(candidate, binding));
+	assert.ok(seq, `no candidate sequence (${Object.keys(JUMP_SEQUENCES).join(", ")}) matches ${binding}`);
+	return seq;
+}
+const TOP = seqFor("tui.altScreen.top");
+const BOTTOM = seqFor("tui.altScreen.bottom");
 
 const LINE_COUNT = 60;
 const FORBIDDEN_APPENDIX = ["Failing project checks", "Project checks", "APPENDIX"];
@@ -122,14 +132,26 @@ try {
 		component.dispose();
 	}
 
-	// Home/End jump to the extremes (tui.altScreen.top / bottom).
+	// The configured tui.altScreen.top/bottom bindings jump to the extremes.
 	{
 		const { component } = await mount();
 		component.handleInput(ARROW_DOWN);
-		component.handleInput(HOME);
-		assert.equal(component.scrollOffset, 0, "Home jumps to the top");
-		component.handleInput(END);
-		assert.equal(component.scrollOffset, Number.MAX_SAFE_INTEGER, "End jumps to the bottom");
+		component.handleInput(TOP);
+		assert.equal(component.scrollOffset, 0, "tui.altScreen.top jumps to the top");
+		component.handleInput(BOTTOM);
+		assert.equal(component.scrollOffset, Number.MAX_SAFE_INTEGER, "tui.altScreen.bottom jumps to the bottom");
+		component.dispose();
+	}
+
+	// Plain Home/End also jump, like the plan review, observer, and menu views,
+	// even when pi binds top/bottom to Ctrl+Home/Ctrl+End.
+	{
+		const { component } = await mount();
+		component.handleInput(ARROW_DOWN);
+		component.handleInput(JUMP_SEQUENCES.home);
+		assert.equal(component.scrollOffset, 0, "plain Home jumps to the top");
+		component.handleInput(JUMP_SEQUENCES.end);
+		assert.equal(component.scrollOffset, Number.MAX_SAFE_INTEGER, "plain End jumps to the bottom");
 		component.dispose();
 	}
 
@@ -138,7 +160,7 @@ try {
 	{
 		const { component } = await mount();
 		const seen = [];
-		component.handleInput(HOME);
+		component.handleInput(TOP);
 		for (let i = 0; i < 200; i++) {
 			seen.push(...component.render(120));
 			component.handleInput(ARROW_DOWN);
@@ -168,17 +190,17 @@ try {
 		component.dispose();
 	}
 
-	// Resizing clamps the offset without clipping: End still reaches the last
-	// line after the width changes, and offsets stay within bounds.
+	// Resizing clamps the offset without clipping: the bottom binding still
+	// reaches the last line after the width changes, and offsets stay within bounds.
 	{
 		const { component } = await mount();
-		component.handleInput(END);
+		component.handleInput(BOTTOM);
 		component.render(120); // clamps to the wide layout's bottom
 		const narrow = component.render(50); // more wrapped lines than the wide layout
 		assert.ok(Number.isInteger(component.scrollOffset) && component.scrollOffset >= 0, "offset stays a valid index after resizing");
 		assert.equal([...new Set(narrow.map(visibleWidth))].length, 1, "narrow rows stay a single width");
 
-		component.handleInput(END);
+		component.handleInput(BOTTOM);
 		const narrowBottom = component.render(50);
 		assert.ok(narrowBottom.some((line) => line.includes(`LINE_${LINE_COUNT - 1}`)), "the last line stays reachable after resizing");
 		component.dispose();

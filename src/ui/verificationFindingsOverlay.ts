@@ -1,6 +1,6 @@
 import type { ExtensionContext, KeybindingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import { getMarkdownTheme, keyHint } from "@earendil-works/pi-coding-agent";
-import { Markdown, type Component, type TUI } from "@earendil-works/pi-tui";
+import { Key, Markdown, matchesKey, type Component, type TUI } from "@earendil-works/pi-tui";
 import { ROUNDED_SINGLE_BOX, createFrame, ratioViewport, safeRenderWidth } from "./chrome.ts";
 
 const OVERLAY_HEIGHT_RATIO = 0.9;
@@ -78,6 +78,9 @@ class VerificationFindingsOverlay implements Component {
 		else if (keys.matches(data, "tui.select.pageUp")) delta = -(this.viewportLines() - 2);
 		else if (keys.matches(data, "tui.altScreen.top")) this.scrollOffset = 0;
 		else if (keys.matches(data, "tui.altScreen.bottom")) this.scrollOffset = Number.MAX_SAFE_INTEGER;
+		// Plain Home/End too, like the sibling views; pi 1.0.3 binds top/bottom to Ctrl+Home/Ctrl+End.
+		else if (matchesKey(data, Key.home)) this.scrollOffset = 0;
+		else if (matchesKey(data, Key.end)) this.scrollOffset = Number.MAX_SAFE_INTEGER;
 		else return;
 
 		this.scrollOffset += delta;
