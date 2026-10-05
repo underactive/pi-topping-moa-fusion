@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.3]
+
 ### Changed
 
 - Verified compatibility with pi 1.0.3: no pi export this extension imports was removed or changed, and typecheck and the full test suite pass against 1.0.3.
