@@ -1,3 +1,5 @@
+import { stripControlCharacters } from "../shared/controlChars.ts";
+
 /**
  * Recovery for planning agents that exit cleanly without delivering a plan.
  *
@@ -37,8 +39,11 @@ export function looksLikePlan(output: string): boolean {
 export const PROPOSER_RETRY_HEADER =
 	"IMPORTANT: You already attempted this planning task once and stopped without emitting the required plan — your previous output (quoted below) ended in clarifying questions or was otherwise incomplete. You are running headless: there is no user and no way to receive answers. Do not ask questions and do not wait. Answer any open questions yourself with best-judgment assumptions, record them under \"## Open Questions / Assumptions\", and emit the COMPLETE plan in the required output format now.";
 
+// Control characters are stripped before quoting: model replies can carry a
+// NUL (pi's JSON wire format round-trips \u0000), and a NUL cannot cross the
+// argv boundary the retry task is passed through.
 export function buildRetryCorrection(header: string, previousOutput: string): string {
-	const previous = previousOutput.trim().replaceAll('"""', "''") || "(no output)";
+	const previous = stripControlCharacters(previousOutput).trim().replaceAll('"""', "''") || "(no output)";
 	return [header, "", "Your previous output:", '"""', previous, '"""'].join("\n");
 }
 

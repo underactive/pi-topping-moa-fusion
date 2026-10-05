@@ -3,7 +3,8 @@
  * Ported from pi's subagent example.
  */
 
-import { spawn } from "node:child_process";
+import { spawn, type ChildProcessByStdio } from "node:child_process";
+import type { Readable } from "node:stream";
 import * as fs from "node:fs";
 import * as os from "node:os";
 import * as path from "node:path";
@@ -46,6 +47,13 @@ export const READ_ONLY_SUBAGENT_ENV = Object.freeze({
 });
 /** Opts provider extensions into the stderr usage-beacon protocol. */
 const USAGE_BEACON_SUBAGENT_ENV = Object.freeze({ PI_USAGE_BEACON: "1" });
+
+function spawnFailureMessage(error: unknown): string {
+	const errorCode =
+		error && typeof error === "object" && "code" in error && typeof error.code === "string" ? error.code : undefined;
+	const message = error instanceof Error ? error.message : String(error);
+	return `Failed to spawn subprocess${errorCode ? ` (${errorCode})` : ""}: ${message}`;
+}
 
 async function writePromptToTempFile(agentName: string, prompt: string): Promise<{ dir: string; filePath: string }> {
 	const tmpDir = await fs.promises.mkdtemp(path.join(os.tmpdir(), "pi-topping-moa-fusion-"));
@@ -175,6 +183,18 @@ export async function runSingleAgent(
 		currentResult.stderr = `Task argument size: ${taskBytes} bytes (exceeds 128 KiB).\n`;
 	}
 
+	// argv entries are C strings: a NUL makes spawn throw before execve.
+	// Follow-up (out of scope): pass the task via temp file or stdin instead of
+	// argv, which would also remove the E2BIG class of failures.
+	if (task.includes("\0")) {
+		const message = "Task contains a NUL byte and cannot be passed as a process argument";
+		currentResult.exitCode = 1;
+		currentResult.stopReason = "error";
+		currentResult.errorMessage = message;
+		currentResult.stderr += `${message}\n`;
+		return currentResult;
+	}
+
 	const outputActivity = new OutputActivityTracker();
 	const partialMessage = new PartialAssistantAssembler();
 
@@ -202,15 +222,32 @@ export async function runSingleAgent(
 
 		const exitCode = await new Promise<number>((resolve) => {
 			const invocation = getPiInvocation(args);
-			const proc = spawn(invocation.command, invocation.args, {
-				cwd: cwd ?? defaultCwd,
-				shell: false,
-				stdio: ["ignore", "pipe", "pipe"],
-				// Read-only handshake for agentic provider bridges (see
-				// READ_ONLY_SUBAGENT_ENV). The pi --tools allowlist above cannot
-				// restrain a bridged agent's own tools.
-				env: { ...process.env, ...READ_ONLY_SUBAGENT_ENV, ...USAGE_BEACON_SUBAGENT_ENV },
-			});
+
+			const appendDiagnostics = (diagnostics: string) => {
+				currentResult.stderr = (currentResult.stderr + diagnostics).slice(-MAX_DIAGNOSTIC_CHARS);
+			};
+
+			let proc: ChildProcessByStdio<null, Readable, Readable>;
+			try {
+				proc = spawn(invocation.command, invocation.args, {
+					cwd: cwd ?? defaultCwd,
+					shell: false,
+					stdio: ["ignore", "pipe", "pipe"],
+					// Read-only handshake for agentic provider bridges (see
+					// READ_ONLY_SUBAGENT_ENV). The pi --tools allowlist above cannot
+					// restrain a bridged agent's own tools.
+					env: { ...process.env, ...READ_ONLY_SUBAGENT_ENV, ...USAGE_BEACON_SUBAGENT_ENV },
+				});
+			} catch (error) {
+				// Argument validation (NUL bytes, bad cwd) and errors such as E2BIG throw
+				// synchronously; only ENOENT/EACCES-class failures reach proc.on("error").
+				const spawnError = spawnFailureMessage(error);
+				currentResult.stopReason = "error";
+				currentResult.errorMessage = spawnError;
+				appendDiagnostics(`${spawnError}\n`);
+				resolve(1);
+				return;
+			}
 			trackedProcesses.add(proc);
 
 			// Auto-remove from tracking when the process exits (normal or otherwise).
@@ -227,10 +264,6 @@ export async function runSingleAgent(
 				idleTimer = setTimeout(() => escalateKill(proc, options.killTimeoutMs ?? 5000), CHILD_IDLE_TIMEOUT_MS);
 			};
 			resetIdleTimer();
-
-			const appendDiagnostics = (diagnostics: string) => {
-				currentResult.stderr = (currentResult.stderr + diagnostics).slice(-MAX_DIAGNOSTIC_CHARS);
-			};
 
 			const processLine = (line: string) => {
 				if (!line.trim()) return;
@@ -359,8 +392,7 @@ export async function runSingleAgent(
 
 			proc.on("error", (error) => {
 				if (idleTimer) clearTimeout(idleTimer);
-				const errorCode = "code" in error && typeof error.code === "string" ? error.code : undefined;
-				const spawnError = `Failed to spawn subprocess${errorCode ? ` (${errorCode})` : ""}: ${error.message}`;
+				const spawnError = spawnFailureMessage(error);
 				if (!currentResult.errorMessage) currentResult.errorMessage = spawnError;
 				if (!currentResult.stderr.includes(spawnError)) appendDiagnostics(`${spawnError}\n`);
 				resolve(1);

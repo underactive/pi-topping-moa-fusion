@@ -5,6 +5,7 @@ import type { CancelSession } from "../runtime/cancelRun.ts";
 import { CancelRun } from "../runtime/cancelRun.ts";
 import { getFinalOutput, isFailedResult } from "../runtime/results.ts";
 import type { ModelParallelAgentTask } from "../runtime/runner.ts";
+import { stripControlCharacters } from "../shared/controlChars.ts";
 import { modelRefLabel, TRIGGER_TURN, type ModelRef, type ThinkingLevel } from "../shared/modelRefs.ts";
 import { activityLoopCount } from "../ui/agentStatus.ts";
 import { showModelThinkingPicker } from "../ui/moaModelPicker.ts";
@@ -251,7 +252,7 @@ export async function runFanoutPhase(options: FanoutPhaseOptions): Promise<Fanou
 	const succeeded: SucceededProposal[] = [];
 	for (let index = 0; index < results.length; index++) {
 		const result = results[index];
-		if (!isFailedResult(result)) succeeded.push({ ref: proposers[index], plan: getFinalOutput(result.messages), originalIndex: index });
+		if (!isFailedResult(result)) succeeded.push({ ref: proposers[index], plan: stripControlCharacters(getFinalOutput(result.messages)), originalIndex: index });
 	}
 	if (succeeded.length === 0) {
 		widget.stopWidget();

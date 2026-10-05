@@ -2,9 +2,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-const { looksLikePlan, buildProposerRetryTask, buildProposerTask, SYNTHESIZER_TASK_PREAMBLE, PROPOSER_TASK_PREAMBLE } = await import(
-	"../src/moa/planlessRetry.ts"
-);
+const {
+	looksLikePlan,
+	buildProposerRetryTask,
+	buildProposerTask,
+	SYNTHESIZER_TASK_PREAMBLE,
+	PROPOSER_TASK_PREAMBLE,
+	PROPOSER_RETRY_HEADER,
+} = await import("../src/moa/planlessRetry.ts");
 
 // ── looksLikePlan: complete proposals ─────────────────────────────────────
 assert.equal(
@@ -46,6 +51,17 @@ assert.ok(
 	buildProposerRetryTask("t", "   ").includes("(no output)"),
 	"blank previous output is labelled rather than quoted empty",
 );
+
+const dirty = 'see step\u0000 one\n\tindented\r\nbell\x07 esc\x1b[31mred\x1b[0m del\x7f """quoted"""';
+const cleaned = buildProposerRetryTask("add a retry flag", dirty);
+for (const ch of ["\u0000", "\x07", "\x1b", "\x7f"]) {
+	assert.ok(!cleaned.includes(ch), `retry task strips ${JSON.stringify(ch)}`);
+}
+assert.ok(cleaned.includes("see step one\n\tindented\r\nbell"), "newlines, tabs, and carriage returns survive");
+assert.ok(cleaned.includes("''quoted''") && !cleaned.includes('"""quoted'), "triple quotes are still rewritten");
+assert.ok(cleaned.startsWith("add a retry flag"), "original task leads");
+assert.ok(cleaned.includes(PROPOSER_RETRY_HEADER), "retry header present");
+assert.ok(buildProposerRetryTask("t", "\u0000\x07 \x7f").includes("(no output)"), "control-only output is labelled");
 
 // ── synthesizer read-only discipline ──────────────────────────────────
 assert.ok(
@@ -113,5 +129,15 @@ assert.match(orchestration, /!looksLikePlan\(getFinalOutput\(result\.messages\)\
 assert.match(orchestration, /const proposerTask = buildProposerTask\(prompt\);/);
 assert.match(orchestration, /task: proposerTask,/);
 assert.match(orchestration, /buildProposerRetryTask\(proposerTask, getFinalOutput\(results\[proposerIndex\]\.messages\)\)/);
+assert.match(
+	orchestration,
+	/if \(!isFailedResult\(result\) && !result\.cancelled && !looksLikePlan\(getFinalOutput\(result\.messages\)\)\) retryIndices\.push\(index\);/,
+	"a failed slot is never re-queued for the planless retry",
+);
+assert.match(
+	orchestration,
+	/if \(!isFailedResult\(result\)\) succeeded\.push\(\{ ref: proposers\[index\], plan: stripControlCharacters\(getFinalOutput\(result\.messages\)\), originalIndex: index \}\);/,
+	"failed slots stay out of succeeded; accepted plans are cleaned before synthesis",
+);
 
 console.log("planless-retry tests passed");
