@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Verified compatibility with pi 1.0.3: no pi export this extension imports was removed or changed, and typecheck and the full test suite pass against 1.0.3.
+- Updated all four pi development dependencies from 1.0.0 to 1.0.3.
+
 ### Fixed
 
 - `/mf-plan` no longer aborts the whole run when a proposer's reply contains a NUL or other control character. Retry tasks now strip control characters (keeping newlines, tabs, and carriage returns) before quoting a previous reply, and accepted proposals are cleaned the same way before synthesis. If a subagent task still cannot be passed as a process argument, only that agent fails, with the reason shown in its progress row, and the remaining proposers continue.
