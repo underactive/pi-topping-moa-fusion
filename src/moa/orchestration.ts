@@ -31,6 +31,7 @@ export async function runMoaOrchestration(
 			session.closeOverlay?.();
 			runContext.observeSession?.closeOverlay?.();
 		},
+		minimalFanoutHeader: loadMoaConfig().minimalFanoutHeader,
 	}, host.getPlanRepoSlug());
 	host.setRunningProgressWidget(widget);
 	widget.setPhaseModels({

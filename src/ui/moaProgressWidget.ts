@@ -7,7 +7,8 @@
  * usage and a pi-topping style generated-output activity meter per agent.
  * Rows are grouped under `── Plan / Synthesize / Implement / Verify` headings,
  * with a shimmering four-phase chevron band above the header tracing the
- * active phase. The table stays mounted across the whole run — orchestration
+ * active phase. In minimal mode, the band is hidden and only the active phase
+ * name shimmers — its rule and prefix stay flat. The table stays mounted across the whole run — orchestration
  * hands it to the plan-mode controller on approval, which keeps it alive
  * through in-session implementation and verification.
  *
@@ -209,6 +210,8 @@ export interface MoaProgressView {
 	readonly planName: string | undefined;
 	/** Whether live transcript previews are currently shown beneath active rows. */
 	readonly previewVisible: boolean;
+	/** Whether the phase/model band is hidden and the active phase name shimmers. */
+	readonly minimalFanoutHeader: boolean;
 	/** Display label for a phase without changing its internal identity. */
 	phaseLabel(phase: MoaPhase): string;
 	/** Model assigned to each phase, for the band above the table header. */
@@ -229,6 +232,8 @@ export interface MoaProgressCallbacks {
 	title?: string;
 	phaseLabels?: Partial<Record<MoaPhase, string>>;
 	fanoutWorkingText?: string;
+	/** Hide the phase/model band and shimmer the active phase heading instead. Read once at construction. */
+	minimalFanoutHeader?: boolean;
 }
 
 interface RowMeter {
@@ -252,6 +257,7 @@ export class MoaProgressWidget implements MoaProgressView {
 	private readonly callbacks: MoaProgressCallbacks;
 	readonly title: string;
 	readonly planName: string | undefined;
+	readonly minimalFanoutHeader: boolean;
 
 	private statuses: ProposerStatus[] = [];
 	private roleRows = new Map<MoaPhase, RoleRow>();
@@ -278,6 +284,7 @@ export class MoaProgressWidget implements MoaProgressView {
 		this.callbacks = callbacks;
 		this.title = callbacks.title ?? TABLE_TITLE;
 		this.planName = planName;
+		this.minimalFanoutHeader = callbacks.minimalFanoutHeader ?? false;
 	}
 
 	private get ui(): ExtensionContext["ui"] {
@@ -783,6 +790,32 @@ export class MoaProgressTableComponent implements Component {
 		return shortModelName(models);
 	}
 
+	/** Active-phase tone shared by the band and, in minimal mode, the table's phase headings. */
+	private paintPhase(lit: boolean, text: string, now: number): string {
+		const th = this.theme;
+		if (!lit) return th.fg("dim", text);
+		return th.getFgAnsi
+			? shimmerString(text, now - this.animationStartedAt, th as ShimmerTheme, "ltr", "normal", true)
+			: th.fg("text", text);
+	}
+
+	/**
+	 * Minimal-mode heading with the sweep on the phase name alone: the `── `
+	 * prefix and the trailing rule stay flat, so the shimmer marks the name
+	 * rather than washing the whole line. The name is cut to the room left by
+	 * the prefix and rule, so the line still fills the table body exactly.
+	 */
+	private phaseNameShimmer(label: string, bodyWidth: number, now: number): string {
+		const prefix = "── ";
+		const suffix = " ";
+		const name = fitVisible(label, Math.max(1, bodyWidth - visibleWidth(prefix) - visibleWidth(suffix)), {
+			truncationMark: "…",
+			padToWidth: false,
+		});
+		const fill = "─".repeat(Math.max(0, bodyWidth - visibleWidth(prefix) - visibleWidth(name) - visibleWidth(suffix)));
+		return `${this.theme.fg("dim", prefix)}${this.paintPhase(true, name, now)}${this.theme.fg("dim", suffix + fill)}`;
+	}
+
 	/**
 	 * Two centered rows — phase names, then their assigned model ids — shown
 	 * above the table header, with a two-row powerline chevron standing between
@@ -798,14 +831,7 @@ export class MoaProgressTableComponent implements Component {
 		const colWidth = Math.floor((bodyWidth - sepCount) / MOA_PHASES.length);
 		if (colWidth < PHASE_BAND_MIN_COL) return [];
 
-		const th = this.theme;
 		const active = this.view.activePhase();
-		const paint = (lit: boolean, text: string): string => {
-			if (!lit) return th.fg("dim", text);
-			return th.getFgAnsi
-				? shimmerString(text, now - this.animationStartedAt, th as ShimmerTheme, "ltr", "normal", true)
-				: th.fg("text", text);
-		};
 		// Each boundary carries a two-row powerline chevron: the "\" half on the name
 		// row stacks over the "/" half on the model row. Both rows share one column
 		// layout, so the halves land in the same terminal column and read as a
@@ -814,9 +840,9 @@ export class MoaProgressTableComponent implements Component {
 		const bandRow = (sep: string, textFor: (phase: MoaPhase) => string): string => {
 			const parts: string[] = [];
 			MOA_PHASES.forEach((phase, i) => {
-				parts.push(paint(phase === active, cell(textFor(phase), colWidth, "center")));
+				parts.push(this.paintPhase(phase === active, cell(textFor(phase), colWidth, "center"), now));
 				const next = MOA_PHASES[i + 1];
-				if (next !== undefined) parts.push(paint(phase === active || next === active, sep));
+				if (next !== undefined) parts.push(this.paintPhase(phase === active || next === active, sep, now));
 			});
 			return parts.join("");
 		};
@@ -832,7 +858,7 @@ export class MoaProgressTableComponent implements Component {
 		const border = (s: string) => th.fg("border", s);
 		const row = (s: string) => `  ${fitVisible(s, bodyWidth, { truncationMark: "…", padToWidth: true })}  `;
 		const now = Date.now();
-		const band = this.phaseModelBand(bodyWidth, now);
+		const band = this.view.minimalFanoutHeader ? [] : this.phaseModelBand(bodyWidth, now);
 		const rows = this.view.progressRows();
 		const cols = tableColumns(bodyWidth, rows.map((r) => r.label));
 		// Transcript previews stop after ACTIVITY, leaving the right-aligned stats
@@ -926,14 +952,22 @@ export class MoaProgressTableComponent implements Component {
 			}
 		}
 		let renderedPhase = false;
+		const activePhase = this.view.activePhase();
 
 		for (let i = 0; i < rows.length; i++) {
 			const r = rows[i];
 			const active = isActive(r.state);
 			if (r.firstOfPhase) {
 				if (renderedPhase) lines.push(row(""));
-				const heading = `── ${this.view.phaseLabel(r.phase)} `;
-				lines.push(row(dim(heading + "─".repeat(Math.max(0, bodyWidth - visibleWidth(heading))))));
+				const label = this.view.phaseLabel(r.phase);
+				const heading = `── ${label} `;
+				const rule = heading + "─".repeat(Math.max(0, bodyWidth - visibleWidth(heading)));
+				const lit = this.view.minimalFanoutHeader && r.phase === activePhase;
+				lines.push(row(lit
+					? this.phaseNameShimmer(label, bodyWidth, now)
+					: this.view.minimalFanoutHeader
+						? this.paintPhase(false, fitVisible(rule, bodyWidth, { truncationMark: "…", padToWidth: false }), now)
+						: dim(rule)));
 				renderedPhase = true;
 			}
 			const icon =

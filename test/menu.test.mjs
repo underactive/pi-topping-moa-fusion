@@ -232,4 +232,56 @@ assert.match(windowedLines(), /↑ 4 more/);
 assert.doesNotMatch(windowedLines(), /↓ \d+ more/);
 windowedMenu.dispose();
 
+// ── Toggle descriptions wrap, stay dim, and preserve Space input ────────
+let describedToggleValue;
+const dimTheme = {
+	fg: (color, text) => color === "dim" ? `\x1b[2m${text}\x1b[0m` : text,
+	bold: (text) => text,
+};
+const describedToggleMenu = new MenuComponent({
+	title: "Toggle description",
+	sections: [{ title: "options", items: [
+		{
+			id: "minimal",
+			label: "minimal header",
+			value: false,
+			description: "Hide the phase band and shimmer the active heading on the next run.",
+			onChange: (value) => { describedToggleValue = value; },
+		},
+		{ id: "next", label: "next option", value: false },
+	] }],
+}, dimTheme, () => {}, tui);
+const describedToggleRawLines = describedToggleMenu.render(48);
+const describedToggleLines = describedToggleRawLines.map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""));
+const describedToggleText = describedToggleLines.join("\n");
+assert.match(describedToggleText, /    Hide the phase band/);
+assert.match(describedToggleText, /active heading on the next run/);
+assert.match(describedToggleRawLines.find((line) => line.includes("Hide")), /\x1b\[2m/, "the description uses the dim tone");
+assert.ok(
+	describedToggleLines.some((line) => line.replace(/\s/g, "") === "║║"),
+	"a described toggle has a blank separator before its sibling",
+);
+describedToggleMenu.setViewport(8);
+describedToggleMenu.handleInput("\u001b[B");
+const laterToggleText = describedToggleMenu.render(48).map((line) => line.replace(/\x1b\[[0-9;]*m/g, "")).join("\n");
+assert.match(laterToggleText, /next option/);
+describedToggleMenu.handleInput("\u001b[A");
+const scrolledToggleText = describedToggleMenu.render(48).map((line) => line.replace(/\x1b\[[0-9;]*m/g, "")).join("\n");
+assert.match(scrolledToggleText, /minimal header/);
+assert.match(scrolledToggleText, /active heading on the next run/, "upward scrolling keeps the selected toggle and its description visible");
+describedToggleMenu.handleInput(" ");
+assert.equal(describedToggleValue, true, "Space still toggles a described toggle");
+describedToggleMenu.dispose();
+
+const plainToggleMenu = new MenuComponent({
+	title: "Plain toggle",
+	sections: [{ title: "options", items: [
+		{ id: "plain", label: "plain toggle", value: false },
+		{ id: "next", label: "next option", value: false },
+	] }],
+}, theme, () => {}, tui);
+const plainToggleText = plainToggleMenu.render(48).join("\n");
+assert.doesNotMatch(plainToggleText, /helper text/);
+plainToggleMenu.dispose();
+
 console.log("Menu component tests passed.");

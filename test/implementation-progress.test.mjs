@@ -23,6 +23,7 @@ const agentDir = mkdtempSync(path.join(tmpdir(), "moa-implementation-progress-")
 process.env.PI_CODING_AGENT_DIR = agentDir;
 
 const { createPlanModeController } = await import("../src/planning/planMode.ts");
+const { loadMoaConfig, saveMoaConfig } = await import("../src/config/settings.ts");
 const { MoaProgressWidget } = await import("../src/ui/moaProgressWidget.ts");
 
 const PROPOSERS = [
@@ -343,6 +344,32 @@ try {
 			assert.deepEqual(unhandled, [], `stopReason=${stopReason}: a stale ctx in the post-settle flow must be swallowed, not crash the process`);
 		} finally {
 			process.off("unhandledRejection", onUnhandled);
+			controller.onSessionShutdown({ reason: "test" });
+		}
+	}
+
+	// ── resumed table reads the setting once when it is constructed ───────
+	{
+		const { ctx, state } = fakeCtx();
+		const controller = createPlanModeController(fakePi());
+		let widget;
+		try {
+			saveMoaConfig({ ...loadMoaConfig(), minimalFanoutHeader: true });
+			controller.setActiveRunMoaInfo({ proposers: PROPOSERS, synthesizer: SYNTHESIZER });
+			controller.setImplementationHandoff(HANDOFF);
+			controller.markImplementationPending(ctx);
+			widget = controller.moaRunHost.getActiveProgressWidget();
+			assert.ok(widget, "a resumed run builds its progress table");
+			assert.equal(widget.minimalFanoutHeader, true);
+			assert.match(state.widget.render(100).map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""))[1], /MODEL/);
+
+			const mounts = state.mounts;
+			saveMoaConfig({ ...loadMoaConfig(), minimalFanoutHeader: false });
+			controller.markImplementationPending(ctx);
+			assert.equal(state.mounts, mounts, "a setting edit must not remount an active table");
+			assert.equal(widget.minimalFanoutHeader, true, "an active table keeps its construction-time setting");
+		} finally {
+			saveMoaConfig({ ...loadMoaConfig(), minimalFanoutHeader: false });
 			controller.onSessionShutdown({ reason: "test" });
 		}
 	}

@@ -93,6 +93,7 @@ export async function runInteractiveDebate(
 					title: "MoA Debate",
 					phaseLabels: { Plan: "Debate" },
 					fanoutWorkingText: "round 1 · forming positions",
+					minimalFanoutHeader: settings.minimalFanoutHeader,
 				},
 				slug,
 			);

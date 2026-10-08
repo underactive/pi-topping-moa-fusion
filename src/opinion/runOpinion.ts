@@ -99,6 +99,7 @@ export async function runInteractiveOpinion(
 					title: "MoA Opinion",
 					phaseLabels: { Plan: "Opinion" },
 					fanoutWorkingText: "analyzing & answering",
+					minimalFanoutHeader: settings.minimalFanoutHeader,
 				},
 				slug,
 			);

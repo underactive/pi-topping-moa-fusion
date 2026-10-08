@@ -16,6 +16,8 @@ export interface ToggleMenuItem {
 	id: string;
 	label: string;
 	value: boolean;
+	/** Dimmed helper text wrapped under the row. */
+	description?: string;
 	onChange?: (value: boolean) => void;
 }
 
@@ -386,21 +388,24 @@ export class MenuComponent implements Component {
 		}
 		let flatIndex = 0;
 		const itemLineIndices: number[] = [];
+		const itemBlockEndLineIndices: number[] = [];
 		for (const section of this.sections) {
 			lines.push(renderMenuSectionDivider(theme, innerWidth, section.title));
 			const [from, to] = this.itemWindow(section, flatIndex);
 			if (from > 0) lines.push(renderMenuContentRow(theme, innerWidth, theme.fg("dim", `    ↑ ${from} more`)));
 			for (const [index, item] of section.items.entries()) {
 				// The cursor indexes every item, so rows hidden by the window still advance it.
-				const selected = flatIndex++ === this.cursor;
+				const itemIndex = flatIndex++;
+				const selected = itemIndex === this.cursor;
 				if (index < from || index >= to) continue;
-				itemLineIndices[flatIndex - 1] = lines.length;
+				itemLineIndices[itemIndex] = lines.length;
 				lines.push(this.renderItemRow(item, selected, innerWidth));
 				const descriptionRows = this.renderDescriptionRows(item, innerWidth);
 				lines.push(...descriptionRows);
 				if (descriptionRows.length > 0 && index < to - 1) {
 					lines.push(renderMenuContentRow(theme, innerWidth, ""));
 				}
+				itemBlockEndLineIndices[itemIndex] = lines.length - 1;
 			}
 			const below = section.items.length - to;
 			if (below > 0) lines.push(renderMenuContentRow(theme, innerWidth, theme.fg("dim", `    ↓ ${below} more`)));
@@ -429,8 +434,9 @@ export class MenuComponent implements Component {
 			const middle = lines.slice(1, footerStart);
 			const middleHeight = Math.max(0, this.viewport - top.length - footer.length);
 			const selectedMiddleLine = Math.max(0, (itemLineIndices[this.cursor] ?? 1) - 1);
+			const selectedBlockEndLine = Math.max(0, (itemBlockEndLineIndices[this.cursor] ?? itemLineIndices[this.cursor] ?? 1) - 1);
 			if (selectedMiddleLine < this.scrollOffset) this.scrollOffset = selectedMiddleLine;
-			if (selectedMiddleLine >= this.scrollOffset + middleHeight) this.scrollOffset = selectedMiddleLine - middleHeight + 1;
+			if (selectedBlockEndLine >= this.scrollOffset + middleHeight) this.scrollOffset = selectedBlockEndLine - middleHeight + 1;
 			this.scrollOffset = Math.max(0, Math.min(this.scrollOffset, Math.max(0, middle.length - middleHeight)));
 			visibleLines = [...top, ...middle.slice(this.scrollOffset, this.scrollOffset + middleHeight), ...footer];
 		}
@@ -448,9 +454,9 @@ export class MenuComponent implements Component {
 		return [from, from + cap];
 	}
 
-	/** Dimmed helper text wrapped under an action/choice row. */
+	/** Dimmed helper text wrapped under an action/choice/toggle row. */
 	private renderDescriptionRows(item: MenuItem, innerWidth: number): string[] {
-		if (isToggleItem(item) || !item.description) return [];
+		if (!item.description) return [];
 		const indent = "    ";
 		return wrapWords(item.description, Math.max(0, innerWidth - indent.length - 2)).map((line) =>
 			renderMenuContentRow(this.theme, innerWidth, this.theme.fg("dim", indent + line)),

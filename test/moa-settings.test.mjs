@@ -25,6 +25,7 @@ try {
 	assert.equal(empty.agentDefaultsConfigured, false);
 	assert.equal(empty.maxConcurrentAgents, 1);
 	assert.equal(empty.maxVerificationRepairs, 2);
+	assert.equal(empty.minimalFanoutHeader, false);
 	// A config (or file) lacking `verifier` loads it as undefined — no migration.
 	assert.equal(empty.verifier, undefined);
 	// A file without rosters loads an empty list.
@@ -54,6 +55,7 @@ try {
 		rosters: [],
 		maxConcurrentAgents: 4,
 		maxVerificationRepairs: 3,
+		minimalFanoutHeader: true,
 	};
 	config.saveMoaConfig(saved);
 	assert.equal(config.moaSettingsExist(), true);
@@ -65,6 +67,20 @@ try {
 	assert.deepEqual(JSON.parse(readFileSync(settingsPath, "utf8")).cheap, cheap);
 	assert.equal(reloaded.maxConcurrentAgents, 4);
 	assert.equal(reloaded.maxVerificationRepairs, 3);
+	assert.equal(reloaded.minimalFanoutHeader, true);
+
+	// Missing and malformed minimalFanoutHeader values default to false.
+	const minimalHeader = JSON.parse(readFileSync(settingsPath, "utf8"));
+	for (const value of ["yes", 1, null]) {
+		minimalHeader.minimalFanoutHeader = value;
+		writeFileSync(settingsPath, `${JSON.stringify(minimalHeader, null, "\t")}\n`, "utf8");
+		assert.equal(config.loadMoaConfig().minimalFanoutHeader, false);
+	}
+	delete minimalHeader.minimalFanoutHeader;
+	writeFileSync(settingsPath, `${JSON.stringify(minimalHeader, null, "\t")}\n`, "utf8");
+	assert.equal(config.loadMoaConfig().minimalFanoutHeader, false);
+	minimalHeader.minimalFanoutHeader = true;
+	writeFileSync(settingsPath, `${JSON.stringify(minimalHeader, null, "\t")}\n`, "utf8");
 
 	// Out-of-range maxVerificationRepairs values clamp into 0–5.
 	const repairsClamped = JSON.parse(readFileSync(settingsPath, "utf8"));

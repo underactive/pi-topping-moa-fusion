@@ -73,6 +73,8 @@ export interface MoaConfig {
 	autoResolveConflicts: boolean;
 	/** Use LLM-summarized plan names (true) or random adjective-adjective-noun phrases (false). */
 	useSummaryName: boolean;
+	/** Hide the phase/model band above the MoA table and shimmer the active phase name instead. Defaults to false. */
+	minimalFanoutHeader: boolean;
 	/**
 	 * Whether the user has been through the setup overlay at least once. Gates the
 	 * first `/mf-plan` into setup. Kept here rather than inferred from the agent
@@ -99,6 +101,7 @@ function emptyConfig(): MoaConfig {
 		rosters: [],
 		autoResolveConflicts: false,
 		useSummaryName: true,
+		minimalFanoutHeader: false,
 		agentDefaultsConfigured: false,
 	};
 }
@@ -147,10 +150,14 @@ function parseSettingsFile(path: string): MoaConfig {
 			? parsed.useSummaryName
 			: true;
 
+		const minimalFanoutHeader = typeof parsed.minimalFanoutHeader === "boolean"
+			? parsed.minimalFanoutHeader
+			: false;
+
 		const agentDefaultsConfigured = parsed.agentDefaultsConfigured === true;
 		const rosters = parseRosters(parsed.rosters);
 
-		return { mode, proposers, opinionModels, debateModels, debateRounds, maxConcurrentAgents, maxVerificationRepairs, synthesizer, implementer, verifier, cheap, thinkingOverrides, rosters, autoResolveConflicts, useSummaryName, agentDefaultsConfigured };
+		return { mode, proposers, opinionModels, debateModels, debateRounds, maxConcurrentAgents, maxVerificationRepairs, synthesizer, implementer, verifier, cheap, thinkingOverrides, rosters, autoResolveConflicts, useSummaryName, minimalFanoutHeader, agentDefaultsConfigured };
 	} catch (err) {
 		console.error("mf-plan: failed to parse settings, using defaults:", err);
 		return emptyConfig();

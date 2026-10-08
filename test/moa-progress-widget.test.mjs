@@ -1170,4 +1170,208 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	widget.stopWidget();
 }
 
+// ── minimal fan-out header: shared truecolor fixture ────────────────────
+const TRUECOLOR_THEME = {
+	fg: (color, text) => `\x1b[${TAG_CODES[color] ?? 3}m${text}\x1b[0m`,
+	bold: (text) => `\x1b[9m${text}\x1b[29m`,
+	getFgAnsi: (color) => (color === "dim" ? "\x1b[38;2;20;30;40m" : "\x1b[38;2;120;130;140m"),
+};
+const truecolorCount = (text) => (text.match(/\x1b\[38;2;\d+;\d+;\d+m/g) ?? []).length;
+const headingLine = (lines, phase) => lines.find((line) => strip(line).includes(`── ${phase} `));
+function makeHeaderWidget(theme = TAGGED_THEME, minimalFanoutHeader, extraCallbacks = {}) {
+	const { ctx, state, current } = fakeCtx("tui", theme);
+	const callbacks = minimalFanoutHeader === undefined
+		? extraCallbacks
+		: { ...extraCallbacks, minimalFanoutHeader };
+	const widget = new MoaProgressWidget(ctx, () => CONTEXT_WINDOW, callbacks, PLAN_NAME);
+	widget.setPhaseModels({ Plan: PROPOSERS, Synthesize: SYNTHESIZER, Implement: IMPLEMENTER, Verify: VERIFIER });
+	widget.startFanout(PROPOSERS);
+	widget.queueRoleRow("Synthesize", SYNTHESIZER);
+	widget.queueRoleRow("Implement", IMPLEMENTER);
+	widget.queueRoleRow("Verify", VERIFIER);
+	return { widget, state, current };
+}
+
+// ── minimal fan-out header: default rendering stays unchanged ────────────
+{
+	const originalNow = Date.now;
+	Date.now = () => 50_000;
+	let implicit;
+	let explicit;
+	let truecolor;
+	try {
+		implicit = makeHeaderWidget(TAGGED_THEME);
+		explicit = makeHeaderWidget(TAGGED_THEME, false);
+		assert.equal(implicit.widget.minimalFanoutHeader, false, "the setting defaults to false");
+		assert.equal(explicit.widget.minimalFanoutHeader, false);
+		assert.deepEqual(
+			explicit.current().render(100),
+			implicit.current().render(100),
+			"explicit false must render the same bytes as the missing setting",
+		);
+
+		truecolor = makeHeaderWidget(TRUECOLOR_THEME, false);
+		const lines = truecolor.current().render(100);
+		const planHeading = headingLine(lines, "Plan");
+		assert.ok(planHeading, "the default Plan heading renders");
+		assert.equal(truecolorCount(planHeading), 0, "the default phase heading does not shimmer");
+	} finally {
+		implicit?.widget.stopWidget();
+		explicit?.widget.stopWidget();
+		truecolor?.widget.stopWidget();
+		Date.now = originalNow;
+	}
+}
+
+// ── minimal fan-out header: remove the band and free exactly three rows ───
+{
+	const standard = makeHeaderWidget(TAGGED_THEME, false);
+	const minimal = makeHeaderWidget(TAGGED_THEME, true);
+	try {
+		standard.current().tui.terminal.rows = 40;
+		minimal.current().tui.terminal.rows = 40;
+		const standardLines = standard.current().render(100).map(strip);
+		const minimalLines = minimal.current().render(100).map(strip);
+		assert.equal(minimalLines[0], standardLines[0], "the title border stays in place");
+		assert.match(minimalLines[1], /MODEL/, "the column header moves to the first row below the title");
+		assert.match(minimalLines[2], /── Plan/, "the table heading moves up with the header");
+		assert.ok(!minimalLines.some((line) => [...line].some((char) => CHEVRONS.has(char))), "the phase band chevrons are hidden");
+		assert.equal(standardLines.length - minimalLines.length, 3, "the hidden band and rule free three rows when there is no sub-row demand");
+	} finally {
+		standard.widget.stopWidget();
+		minimal.widget.stopWidget();
+	}
+}
+
+// ── minimal fan-out header: only the active heading shimmers ────────────
+{
+	const { widget, current } = makeHeaderWidget(TRUECOLOR_THEME, true);
+	try {
+		const lines = current().render(100);
+		const plan = headingLine(lines, "Plan");
+		assert.equal(truecolorCount(plan), 4, "only the four-character Plan name shimmers, not the rule");
+		for (const phase of ["Synthesize", "Implement", "Verify"]) {
+			assert.equal(truecolorCount(headingLine(lines, phase)), 0, `${phase} stays dim while Plan is active`);
+		}
+		assert.ok(lines.filter((line) => !strip(line).includes("── ")).every((line) => truecolorCount(line) === 0), "no other line shimmers");
+
+		widget.setActivePhase("Implement");
+		const moved = current().render(100);
+		assert.equal(truecolorCount(headingLine(moved, "Implement")), 9, "the sweep covers the Implement name only");
+		assert.equal(truecolorCount(headingLine(moved, "Plan")), 0, "the former active heading stops shimmering");
+
+		widget.setActivePhase(undefined);
+		const unlit = current().render(100);
+		for (const phase of ["Plan", "Synthesize", "Implement", "Verify"]) {
+			assert.equal(truecolorCount(headingLine(unlit, phase)), 0, "no heading shimmers when there is no active phase");
+		}
+	} finally {
+		widget.stopWidget();
+	}
+}
+
+// ── minimal fan-out header: the whole heading sweep animates across frames ─
+{
+	const originalNow = Date.now;
+	const t0 = originalNow();
+	Date.now = () => t0;
+	let widget;
+	try {
+		const fixture = makeHeaderWidget(TRUECOLOR_THEME, true);
+		widget = fixture.widget;
+		Date.now = () => t0 + 500;
+		const first = headingLine(fixture.current().render(100), "Plan");
+		Date.now = () => t0 + 1_000;
+		const second = headingLine(fixture.current().render(100), "Plan");
+		const colors = (line) => (line.match(/\x1b\[38;2;\d+;\d+;\d+m/g) ?? []).join("");
+		assert.notEqual(colors(first), colors(second), "the shimmer colors change between frames");
+		assert.equal(strip(first), strip(second), "the heading text stays fixed during the animation");
+	} finally {
+		widget?.stopWidget();
+		Date.now = originalNow;
+	}
+}
+
+// ── minimal fan-out header: flat fallback without truecolor ─────────────
+{
+	const { widget, current } = makeHeaderWidget(TAGGED_THEME, true);
+	try {
+		const lines = current().render(100);
+		const plan = headingLine(lines, "Plan");
+		assert.equal((plan.match(/\x1b\[1m/g) ?? []).length, 1, "the active phase name uses one flat text-tone run");
+		assert.match(strip(plan), /^\s*── Plan ─/);
+		assert.equal(lines.reduce((sum, line) => sum + truecolorCount(line), 0), 0, "the fallback has no truecolor escapes");
+		assert.match(headingLine(lines, "Synthesize"), /\x1b\[2m── Synthesize /, "inactive headings stay dim");
+	} finally {
+		widget.stopWidget();
+	}
+}
+
+// ── minimal fan-out header: custom phase labels keep their shimmer ───────
+{
+	const { widget, current } = makeHeaderWidget(TRUECOLOR_THEME, true, { phaseLabels: { Plan: "Opinion" } });
+	try {
+		const lines = current().render(100);
+		const opinion = headingLine(lines, "Opinion");
+		assert.ok(opinion, "the display label replaces the internal phase name");
+		assert.equal(truecolorCount(opinion), 7, "the custom phase name shimmers, prefix and rule stay flat");
+	} finally {
+		widget.stopWidget();
+	}
+}
+
+// ── minimal fan-out header: freed rows go to activity and previews ───────
+{
+	const renderSubRows = (minimalFanoutHeader) => {
+		const { ctx, current, widget } = (() => {
+			const fixture = fakeCtx("tui", TAGGED_THEME);
+			return {
+				ctx: fixture.ctx,
+				current: fixture.current,
+				widget: new MoaProgressWidget(fixture.ctx, () => CONTEXT_WINDOW, { minimalFanoutHeader }, PLAN_NAME),
+			};
+		})();
+		widget.setPhaseModels({ Plan: PROPOSERS });
+		widget.startFanout(PROPOSERS);
+		widget.updateActivity(0, "read first.ts");
+		widget.updateActivity(1, "read second.ts");
+		widget.updateTranscript(0, [assistantMessage("first line\nsecond line\nthird line\nfourth line")]);
+		widget.updateTranscript(1, [assistantMessage("one\ntwo\nthree\nfour")]);
+		current().tui.terminal.rows = 20;
+		return { widget, lines: current().render(100).map(strip) };
+	};
+	const standard = renderSubRows(false);
+	const minimal = renderSubRows(true);
+	try {
+		const subRows = (lines) => lines.filter((line) => line.includes("↳ ") || line.includes("│ ")).length;
+		const standardCount = subRows(standard.lines);
+		const minimalCount = subRows(minimal.lines);
+		assert.ok(minimalCount > standardCount, "minimal mode renders more activity or preview rows");
+		assert.equal(minimalCount - standardCount, 3, "high sub-row demand uses all three freed rows");
+	} finally {
+		standard.widget.stopWidget();
+		minimal.widget.stopWidget();
+	}
+}
+
+// ── minimal fan-out header: narrow headings fit every terminal width ─────
+{
+	const { widget, current } = makeHeaderWidget(TRUECOLOR_THEME, true);
+	try {
+		widget.updateActivity(0, "read src/a/very/long/path/to/file.ts");
+		widget.updateTranscript(0, [assistantMessage(`preview ${"x".repeat(100)}`)]);
+		const narrow = current().render(40);
+		assert.match(strip(narrow[1]), /MODEL/);
+		assert.equal(truecolorCount(headingLine(narrow, "Plan")), 4, "a 40-column render still shimmers only the Plan name");
+		for (let width = 20; width <= 140; width++) {
+			const rendered = current().render(width);
+			const widths = new Set(rendered.map(visibleWidth));
+			assert.equal(widths.size, 1, `ragged right edge at width ${width}`);
+			assert.ok([...widths][0] <= width, `line overflows at width ${width}`);
+		}
+	} finally {
+		widget.stopWidget();
+	}
+}
+
 console.log("MoA progress widget tests passed.");

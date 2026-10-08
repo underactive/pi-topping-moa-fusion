@@ -79,6 +79,7 @@ interface SetupDraft {
 	useSummaryName: boolean;
 	maxConcurrentAgents: number;
 	maxVerificationRepairs: number;
+	minimalFanoutHeader: boolean;
 	rosters: PlanRoster[];
 }
 
@@ -94,6 +95,7 @@ class MoaSetupComponent implements Component {
 	private useSummaryName: boolean;
 	private maxConcurrentAgents: number;
 	private maxVerificationRepairs: number;
+	private minimalFanoutHeader: boolean;
 
 	constructor(
 		private readonly tui: TUI,
@@ -111,6 +113,7 @@ class MoaSetupComponent implements Component {
 		this.useSummaryName = draft.useSummaryName;
 		this.maxConcurrentAgents = draft.maxConcurrentAgents;
 		this.maxVerificationRepairs = draft.maxVerificationRepairs;
+		this.minimalFanoutHeader = draft.minimalFanoutHeader;
 		const slotItem = (slotIndex: number): MenuItem => ({
 			id: `role-${slotIndex}`,
 			label: SLOTS[slotIndex]!.menuLabel,
@@ -158,6 +161,13 @@ class MoaSetupComponent implements Component {
 						description: "Verifier-driven repair rounds after implementation (0 disables automatic repairs).",
 						onChange: (valueIndex: number) => { this.maxVerificationRepairs = MIN_VERIFICATION_REPAIRS + valueIndex; },
 					},
+					{
+						id: "minimal-fanout-header",
+						label: "minimal fan-out header",
+						value: this.minimalFanoutHeader,
+						description: "Hide the phase band and shimmer the active phase heading instead. Applies to the next run.",
+						onChange: (value: boolean) => { this.minimalFanoutHeader = value; },
+					},
 				] },
 			],
 			buttons: [
@@ -198,6 +208,7 @@ class MoaSetupComponent implements Component {
 			useSummaryName: this.useSummaryName,
 			maxConcurrentAgents: this.maxConcurrentAgents,
 			maxVerificationRepairs: this.maxVerificationRepairs,
+			minimalFanoutHeader: this.minimalFanoutHeader,
 			rosters: [...this.draft.rosters],
 		};
 	}
@@ -331,6 +342,7 @@ export async function showMoaSetup(
 		useSummaryName: saved.useSummaryName,
 		maxConcurrentAgents: saved.maxConcurrentAgents,
 		maxVerificationRepairs: saved.maxVerificationRepairs,
+		minimalFanoutHeader: saved.minimalFanoutHeader,
 		rosters: [...saved.rosters],
 	};
 
@@ -361,6 +373,7 @@ export async function showMoaSetup(
 			draft.useSummaryName = result.draft.useSummaryName;
 			draft.maxConcurrentAgents = result.draft.maxConcurrentAgents;
 			draft.maxVerificationRepairs = result.draft.maxVerificationRepairs;
+			draft.minimalFanoutHeader = result.draft.minimalFanoutHeader;
 			draft.rosters = await showRosterManager(ctx, draft.rosters, {
 				currentThinking,
 				onChange: (rosters) => {
@@ -404,6 +417,7 @@ export async function showMoaSetup(
 		useSummaryName: finalDraft.useSummaryName,
 		maxConcurrentAgents: finalDraft.maxConcurrentAgents,
 		maxVerificationRepairs: finalDraft.maxVerificationRepairs,
+		minimalFanoutHeader: finalDraft.minimalFanoutHeader,
 		cheap: finalDraft.selections[AGENT_SLOT_COUNT],
 		rosters: finalDraft.rosters,
 		thinkingOverrides: { ...current.thinkingOverrides, ...finalDraft.thinkingOverrides },

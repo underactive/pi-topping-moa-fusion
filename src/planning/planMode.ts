@@ -471,7 +471,9 @@ export function createPlanModeController(pi: ExtensionAPI) {
 			// adopted widget, so this only fires when none exists; single-model
 			// exit_plan_mode passes no ctx and has no MoA info, so it is skipped.
 			if (!activeProgressWidget && ctx && activeRunMoaInfo && implementationHandoff?.model) {
-				const widget = new MoaProgressWidget(ctx, (ref) => resolveContextWindow(ctx, ref), {}, planRepoSlug);
+				const widget = new MoaProgressWidget(ctx, (ref) => resolveContextWindow(ctx, ref), {
+					minimalFanoutHeader: loadMoaConfig().minimalFanoutHeader,
+				}, planRepoSlug);
 				widget.setPhaseModels({
 					Plan: activeRunMoaInfo.proposers,
 					Synthesize: activeRunMoaInfo.synthesizer,

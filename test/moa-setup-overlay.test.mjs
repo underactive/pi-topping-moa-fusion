@@ -230,6 +230,67 @@ try {
 	assert.equal(savedRoles.autoResolveConflicts, true, "the toggle made before the roster round trip must persist");
 	assert.equal(savedRoles.maxConcurrentAgents, 3, "max concurrent agents staged before the roster round trip must persist");
 
+	// The final options row scrolls into view when the cursor reaches it.
+	let freshHeaderOverview = "";
+	const freshHeaderCtx = {
+		...ctx,
+		...drive([(component) => {
+			for (let index = 0; index < 7; index++) component.handleInput(DOWN);
+			const lines = component.render(WIDTH);
+			assertWithinWidth(lines);
+			freshHeaderOverview = lines.join("\n");
+			component.handleInput(ESCAPE);
+		}]),
+	};
+	assert.equal(await showMoaSetup(freshHeaderCtx, "medium"), false);
+	assert.match(freshHeaderOverview, /minimal fan-out header.*OFF/);
+	const normalizedHeaderOverview = freshHeaderOverview
+		.split("\n")
+		.map((line) => line.slice(1, -1))
+		.join(" ")
+		.replace(/\s+/g, " ");
+	assert.ok(
+		normalizedHeaderOverview.includes("Hide the phase band and shimmer the active phase heading instead. Applies to the next run."),
+		"the toggle description renders below its row",
+	);
+
+	// The draft toggle survives the roster-manager round trip without an early save.
+	const headerRoundTripCtx = {
+		...ctx,
+		...drive([
+			(component) => {
+				for (let index = 0; index < 7; index++) component.handleInput(DOWN);
+				component.handleInput(SPACE);
+				for (let index = 0; index < 5; index++) component.handleInput(UP);
+				component.handleInput(ENTER); // agent rosters
+			},
+			(component) => {
+				assert.equal(loadMoaConfig().minimalFanoutHeader, false, "the roster manager must not save the setup draft");
+				component.handleInput(ESCAPE); // Back
+			},
+			(component) => {
+				component.handleInput(TAB);
+				component.handleInput(ENTER); // Save and Close
+			},
+		]),
+	};
+	assert.equal(await showMoaSetup(headerRoundTripCtx, "medium"), true);
+	assert.equal(loadMoaConfig().minimalFanoutHeader, true, "the toggle must survive the roster round trip");
+
+	let reopenedHeaderOverview = "";
+	const reopenedHeaderCtx = {
+		...ctx,
+		...drive([(component) => {
+			for (let index = 0; index < 7; index++) component.handleInput(DOWN);
+			reopenedHeaderOverview = component.render(WIDTH).join("\n");
+			assert.match(reopenedHeaderOverview, /minimal fan-out header.*ON/);
+			component.handleInput(SPACE);
+			component.handleInput(ESCAPE);
+		}]),
+	};
+	assert.equal(await showMoaSetup(reopenedHeaderCtx, "medium"), false);
+	assert.equal(loadMoaConfig().minimalFanoutHeader, true, "Cancel must discard the unsaved toggle change");
+
 	const explore = readFileSync(path.join(agentsDir, "moa-explore.md"), "utf8");
 	assert.match(explore, /^model: anthropic\/claude-haiku-4-5$/m);
 	assert.match(explore, /^thinking: off$/m);
