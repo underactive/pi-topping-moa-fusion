@@ -6,6 +6,10 @@
 
 - Added the opt-in `minimalFanoutHeader` setting to hide the phase/model band and shimmer the active phase name in all progress tables.
 
+### Fixed
+
+- Proposer/synthesizer/verifier fan-out and the `mf_plan_subagent` tool no longer fail to spawn a child for `litellm-auto/*` (or any extension-registered virtual model). Such models are registered via pi's `registerVirtualModel`, which keeps their provider out of `getRegisteredProviderIds()`, so the child was launched with a plain `--no-extensions`, stripped the autorouter extension, and died with `Model "litellm-auto/auto" not found`. Extension-registered virtual models are now detected by pi's virtual-model api id and load extensions in the child, matching native extension providers such as claude-bridge.
+
 ## [0.4.3]
 
 ### Changed

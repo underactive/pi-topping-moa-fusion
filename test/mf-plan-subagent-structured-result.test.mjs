@@ -176,7 +176,7 @@ function createCtx() {
 		hasUI: false,
 		cwd: tempRoot,
 		model: undefined,
-		modelRegistry: { getRegisteredProviderIds: () => [] },
+		modelRegistry: { getRegisteredProviderIds: () => [], find: () => undefined },
 		ui: {
 			notify: () => {},
 			setWidget: () => {},

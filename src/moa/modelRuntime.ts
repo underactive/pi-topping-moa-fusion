@@ -8,8 +8,28 @@ import { loadMoaConfig, saveMoaConfig } from "../config/settings.ts";
 import type { UsageStats } from "../runtime/results.ts";
 import { modelRefLabel, type ModelRef, type ThinkingLevel } from "../shared/modelRefs.ts";
 
+/**
+ * pi's internal `api` id for extension-registered virtual models (the autorouter's
+ * `litellm-auto/*`). pi does not export the constant, so mirror the value the
+ * autorouter extension pins in its own catalog.ts.
+ */
+const VIRTUAL_MODEL_API = "pi-virtual";
+
+/**
+ * Whether routing this model in a child subprocess requires loading the extension that
+ * registered its provider. True for native extension providers (claude-bridge) — surfaced by
+ * getRegisteredProviderIds() — and for virtual models registered via registerVirtualModel
+ * (litellm-auto/*). A virtual model's provider never reaches getRegisteredProviderIds():
+ * registerVirtualModel keeps it in a separate virtual-model map, so a child spawned with a plain
+ * --no-extensions cannot resolve `litellm-auto/auto` and dies with "Model not found". External
+ * extensions can register virtual models too, so this keys off pi's virtual-model api id rather
+ * than a hardcoded provider name.
+ */
 export function modelUsesExtensionRegisteredProvider(ctx: ExtensionContext, ref: ModelRef): boolean {
-	return ctx.modelRegistry.getRegisteredProviderIds().includes(ref.provider);
+	if (ctx.modelRegistry.getRegisteredProviderIds().includes(ref.provider)) return true;
+	// A model only exists in the registry when an extension registered it, so a virtual
+	// (api === "pi-virtual") model mandates loadExtensions in the child.
+	return ctx.modelRegistry.find(ref.provider, ref.id)?.api === VIRTUAL_MODEL_API;
 }
 
 export function cursorBridgeExtensionPath(): string | undefined {
