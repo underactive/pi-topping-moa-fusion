@@ -144,8 +144,9 @@ export function registerMfPlanSubagentTool(pi: ExtensionAPI, host: MfPlanSubagen
 			const overrideFor = (agentName: string) => (agentName === "mf-plan" ? planOverride : undefined);
 
 			// An agent whose effective model belongs to an extension-registered
-			// provider (claude-bridge, cursor-bridge) cannot resolve in a child that
-			// spawns with --no-extensions. Same opt-in the MoA fan-out already does;
+			// provider (claude-bridge, cursor-bridge) or is an extension-registered virtual model
+			// (litellm-auto/*) cannot resolve in a child that spawns with --no-extensions.
+			// Same opt-in the MoA fan-out already does;
 			// built-in and bare ids fall through to no extension loading.
 			const agentExtensionOptions = (agentName: string): { loadExtensions?: boolean; extensionPath?: string } => {
 				const model = overrideFor(agentName)?.model ?? agents.find((agent) => agent.name === agentName)?.model;

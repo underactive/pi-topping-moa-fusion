@@ -81,7 +81,7 @@ Fanning out a coding task and merging the resulting token streams does not work 
 5. If the proposers substantively disagreed, a conflict-review overlay opens first: one tab per conflict, plain-language options, the synthesized pick tagged **(Recommended)**, and a **Chat about this** box for free-text feedback. Your resolutions are fed back for re-synthesis. Esc cancels the whole run.
 6. The plan opens in the same review overlay `exit_plan_mode` uses, where you can inspect any proposer's original plan, edit the synthesized one, or send the synthesizer feedback for a revised version (up to five rounds).
 7. On approval, the synthesizer makes one read-only pass to create a frozen observable checklist at `.pi/mf-plan/<slug>__criteria.md`, then plan mode exits and implementation begins in the current session using the implementer you already picked — there is **no** second picker (the single-model flow picks its implementing model up front when you choose **Single model**, and neither flow shows a model picker after approval — one appears only via `/mf-plan-implement`, or when an MoA run is resumed without a saved roster). If implementation fails (for example, auth expiration or provider error), an automatic recovery dialog prompts to retry, switch to a different model, or continue manually. You can also run `/mf-plan-implement` anytime to resume the approved plan.
-8. Once the implementation turn settles, the **verification phase** runs when a verifier is configured: the project's own `check` / `lint` / `test` scripts run first, then a read-only `moa-verifier` subprocess judges the working tree against the frozen approved plan and scores every frozen criterion pass/fail/cannot-verify. The overall verdict is derived from those scores. If criteria are unavailable, it falls back to judging plan steps directly. If it finds gaps (or a check fails), the repair prompt shows a short Simplified Technical English summary, then the verifier summary, unmet criteria or gaps, and failing project checks, followed in the TUI by three choices in order: *View full findings*, *Send verifier findings to the implementer* (a bounded **repair round**, up to the [max verification repairs](#max-verification-repairs) setting — two by default), and *Accept implementation as-is*. *View full findings* opens the complete verifier report in a read-only, scrollable popup and, when closed, returns to the same three choices, so viewing never consumes a repair round. A repair round sends the findings back to the implementer and re-verifies. The raw verdict is saved next to the plan as `<slug>__verification.md`. Once the repair budget is spent, a handoff file is written as `<slug>__verification-handoff.md` and named in the exhaustion notification. A user-cancelled implementation is never verified.
+8. Once the implementation turn settles, the **verification phase** runs when a verifier is configured: the project's own `check` / `lint` / `test` scripts run first, then a read-only `moa-verifier` subprocess judges the working tree against the frozen approved plan and scores every frozen criterion pass/fail/cannot-verify. The overall verdict is derived from those scores. If criteria are unavailable, it falls back to judging plan steps directly. If it finds gaps (or a check fails), the repair prompt shows a short Simplified Technical English summary, then the verifier summary, unmet criteria or gaps, and failing project checks, followed in the TUI by three choices in order: *View full findings*, *Send verifier findings to the implementer* (a bounded **repair round**, up to the [max verification repairs](#max-verification-repairs) setting — two by default), and *Accept implementation as-is*. *View full findings* opens the complete verifier report in a read-only, scrollable popup and, when closed, returns to the same three choices, so viewing never consumes a repair round. A repair round sends the findings back to the implementer and re-verifies. The raw verdict is saved next to the plan as `<slug>__verification.md`. Once the repair budget is spent, a handoff file is written as `<slug>__verification-handoff.md` and named in the exhaustion notification. The verifier normally skips a user-cancelled implementation. On pi before 1.1, a cancel arriving as the turn settles can still start verification; on pi before 0.87, a mid-tool cancel may also be verified because the before-settle gate is unavailable.
 
 Before building the full verification task, MoA Fusion runs a cheap verifier preflight that asks for a one-word response. Auth, quota, model, and liveness problems therefore surface quickly with an actionable child error instead of after the full audit attempt.
 
@@ -116,15 +116,15 @@ When an MoA run starts, a `MoA Fusion` table pins itself above the editor and st
 
 Under the title, a phase band traces the pipeline — `Plan › Synthesize › Implement › Verify` — with each phase's model beneath its name. The active phase shimmers. (The band's chevrons are Powerline glyphs; without a Nerd Font they render as boxes.)
 
-With the minimal fan-out header setting on, the band is hidden and the active phase name shimmers instead. Per-phase model names show only in each row's MODEL cell.
-
 Rows are grouped under `── Plan`, `── Synthesize`, `── Implement`, and `── Verify` headings, one row per model. Roles that have not started yet show as dim queued rows, so the table's shape is visible from the first second. Each row carries:
 
 - **MODEL** — the provider/model reference.
 - **CTX** — how much of that model's context window its latest turn is using.
 - **MONITOR** — an activity meter of *generated output* rate, independent of CTX: an agent can be deep into its context window and idle, or near empty and generating hard. Uses provider-reported token counts when available, otherwise word counts of the streamed deltas. Each row's meter is tinted with the thinking level that row is running under, using that level's native theme colour (`off` through `max`), so you can read a row's effort at a glance; the hue is tracked per row, so the same model can show different colours in different slots and it follows retries, model swaps, verifier fallback, and resumed runs. A row whose level is unknown falls back to the neutral accent colour, and idle cells and settled traces keep their usual dimming under whichever hue applies.
 - **ACTIVITY** — what the agent is doing, with its current tool call beneath, its tool name and argument highlighted with pi's own bold `toolTitle`/`accent` theme colours.
-- **TURNS** / **TOOLS** / **COST** / **TIME** — assistant turns completed, tool calls started, registry-rate model cost, and elapsed time. All freeze when the agent settles.
+- **TURNS** / **TOOLS** / **COST** / **TIME** — assistant turns completed, tool calls started, model cost (the sum of the cost reported for each response; registry rates over the token totals only when no cost is reported), and elapsed time. All freeze when the agent settles.
+
+With the [minimal fan-out header](#minimal-fan-out-header) setting on, the band is hidden and the active phase's heading (for example `── Plan`) shimmers instead; per-phase models then appear only in each row's MODEL cell.
 
 While an agent is working, its row also shows a dim, guttered preview of the latest four wrapped lines from the same transcript used by Observe. The preview follows the newest output automatically; short terminals reduce or drop preview lines after preserving tool activity, and narrow terminals omit previews entirely.
 
@@ -250,7 +250,12 @@ Seven agent definitions ship with the extension. Two belong to the single-model 
 
 MoA never invokes `moa-explore` or `mf-plan` — each `moa-proposer` is a self-contained fusion of both roles, doing its own exploration so the proposals stay independent. The plan-only tools (`write_plan`, `exit_plan_mode`, and `mf_plan_subagent`) are active only while `/mf-plan` or single-model plan mode is on.
 
-Every planning subprocess is forced through a runtime `read,grep,find,ls` allowlist, even when an installed agent definition is stale, customized, or omits its `tools` field.
+Every planning subprocess is forced through a runtime `read,grep,find,ls` allowlist, even when an installed agent definition is stale, customized, or omits its `tools` field. Pi's built-in MCP is also kept out of every child: `--no-extensions` excludes it, and children that must load all extensions (extension-registered providers) run with `--no-mcp` on pi 1.0.4 and later, where MCP tools would otherwise stay available under the allowlist.
+
+**Agentic provider bridges.** Some pi providers are not plain chat-completion APIs but bridges to full coding agents with their *own* local edit/shell tools (e.g. pi-cursor-bridge, whose models run Cursor agents in the repo cwd). Pi's tool allowlist cannot restrain those agent-side tools, so plan mode adds two more layers:
+
+- **Read-only env handshake** — every planning subprocess is spawned with `PI_CURSOR_FORCE_MODE=plan`, and the parent session sets it while plan mode is active. cursor-bridge maps this to Cursor's native read-only *plan* mode (SDK `mode: "plan"`; CLI `--mode plan` without `--force`).
+- **Mutation tripwire** — `git status --porcelain` is snapshotted before subagents launch and re-checked after every phase. If the working tree changed while planning agents ran, a warning lists the touched files so rogue edits are never silently absorbed.
 
 ### Choosing their models
 
@@ -267,6 +272,8 @@ thinking: off
 ```
 
 `/mf-plan-settings` writes these two fields for you, but editing the file by hand works equally well — the overlay reads its current values back. An unrecognized `thinking:` value is ignored rather than passed to the subprocess.
+
+**First run.** Until the setup overlay has been saved once, `/mf-plan` opens it — set up agents and rosters before planning — instead of the plan prompt. Only interactive TUI sessions are gated; headless plan mode is unaffected.
 
 #### Agent rosters
 
@@ -315,7 +322,7 @@ The default is **2**. Set **0** to disable automatic repair offers — verificat
 
 #### Minimal fan-out header
 
-The **minimal fan-out header** row in `/mf-plan-settings` hides the phase/model band and makes the active phase name shimmer. The option applies to the plan, resumed-implementation, opinion, and debate tables. On truecolor themes, the sweep covers the phase name alone — the `── ` prefix and the trailing rule stay flat; other themes show a flat highlight on the name.
+The **minimal fan-out header** row in `/mf-plan-settings` hides the phase/model band and makes the active phase name shimmer. Press Space on the row to turn it on or off. The option applies to the plan, resumed-implementation, opinion, and debate tables. On truecolor themes, the sweep covers the phase name alone — the `── ` prefix and the trailing rule stay flat; other themes show a flat highlight on the name.
 
 The setting persists in `~/.pi/agent/mf-plan/settings.json`:
 
@@ -324,13 +331,6 @@ The setting persists in `~/.pi/agent/mf-plan/settings.json`:
 ```
 
 The default is **off**. A missing or non-boolean value also means off. Each row still shows its model in the MODEL cell. A resumed implementation table has no Plan or Synthesize rows, so it does not show those model names. The setting is read once when a run starts, so edits apply to the next run, not one already in progress.
-
-**First run.** Until the setup overlay has been saved once, `/mf-plan` opens it — set up agents and rosters before planning — instead of the plan prompt. Only interactive TUI sessions are gated; headless plan mode is unaffected.
-
-**Agentic provider bridges.** Some pi providers are not plain chat-completion APIs but bridges to full coding agents with their *own* local edit/shell tools (e.g. pi-cursor-bridge, whose models run Cursor agents in the repo cwd). Pi's tool allowlist cannot restrain those agent-side tools, so plan mode adds two more layers:
-
-- **Read-only env handshake** — every planning subprocess is spawned with `PI_CURSOR_FORCE_MODE=plan`, and the parent session sets it while plan mode is active. cursor-bridge maps this to Cursor's native read-only *plan* mode (SDK `mode: "plan"`; CLI `--mode plan` without `--force`).
-- **Mutation tripwire** — `git status --porcelain` is snapshotted before subagents launch and re-checked after every phase. If the working tree changed while planning agents ran, a warning lists the touched files so rogue edits are never silently absorbed.
 
 ### Parallel execution
 
@@ -370,6 +370,7 @@ src/
 ├── activityMeter.ts         # Dependency-free output-rate meter
 ├── shared/
 │   ├── modelRefs.ts         # Model refs, thinking levels, display labels
+│   ├── controlChars.ts      # Control-character stripping for argv and display
 │   └── functionKeys.ts      # F-key press matching (incl. Kitty encoding)
 ├── config/
 │   ├── settings.ts          # Persistent MoA settings
@@ -387,6 +388,7 @@ src/
 │   ├── activityTracking.ts  # Streaming output/activity assembly
 │   ├── results.ts           # Runner result classification/output helpers
 │   ├── cancelRun.ts         # Per-agent cancellation bookkeeping
+│   ├── piCapabilities.ts    # Flag-support probes for the spawned pi executable
 │   └── mutationTripwire.ts  # Working-tree mutation detection
 ├── opinion/
 │   ├── runOpinion.ts        # Interactive opinion command orchestration
@@ -410,11 +412,13 @@ src/
 │   ├── planFile.ts          # Slugs, plan files, proposal staging
 │   ├── instructions.ts      # Injected 5-phase plan-mode instructions
 │   ├── askUserQuestion.ts   # rpiv questionnaire detection and blocked-state tracking
+│   ├── contextEdits.ts      # Plan-mode context omission and verification-pending helpers
 │   └── tools/
 │       ├── shared.ts
 │       ├── enterPlanMode.ts # Interactive entry flow, ESC listener, agent tool
 │       ├── writePlan.ts
 │       ├── exitPlanMode.ts
+│       ├── structuredResults.ts # Structured result schemas for plan-mode tools
 │       └── mfPlanSubagent.ts
 ├── moa/
 │   ├── orchestration.ts     # Outer phase sequencer and run cleanup
@@ -432,6 +436,7 @@ src/
 │   ├── conflictContract.ts  # Conflict-surfacing task-text contract
 │   ├── contextContract.ts   # Context-subsection (auditable reasoning) contract
 │   ├── planInfo.ts          # Persisted MoA metadata validation
+│   ├── panelDependence.ts   # Proposer model-dependence and diversity summaries
 │   ├── verdicts.ts
 │   └── planlessRetry.ts
 └── ui/

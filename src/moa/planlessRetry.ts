@@ -4,7 +4,7 @@ import { stripControlCharacters } from "../shared/controlChars.ts";
  * Recovery for planning agents that exit cleanly without delivering a plan.
  *
  * Bridged agentic providers can override the moa-proposer/moa-synthesizer
- * prompt with their own interactive harness, producing two planless shapes:
+ * prompt with their own interactive harness, producing three planless shapes:
  *
  * - Question stops: Cursor's plan mode researches and then stops to ask the
  *   user a clarifying question before writing the plan. In a headless
@@ -18,8 +18,8 @@ import { stripControlCharacters } from "../shared/controlChars.ts";
  *   prompt never sees the required output sections, explores interactively,
  *   and exits with questions or prose instead of a plan.
  *
- * These helpers detect both shapes so the orchestrator can re-run the agent
- * once with an explicit instruction to answer its own questions / emit the
+ * These helpers detect all three shapes so the orchestrator can re-run the
+ * agent once with an explicit instruction to answer its own questions / emit the
  * plan, and carry the read-only planning contract inside the task text —
  * the only channel guaranteed to survive a bridge's prompt override.
  */

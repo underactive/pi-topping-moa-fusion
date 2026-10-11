@@ -22,7 +22,7 @@ export interface PlanNameOptions {
 	signal?: AbortSignal;
 }
 
-/** Call the active model to summarize a plan prompt into a 4-word slug. */
+/** Summarize a plan prompt into a 4-word slug with the cheap/fast model (the active model when none is set), or return a random phrase when summary names are off. */
 export async function summarizePlanPromptName(ctx: ExtensionContext, prompt: string, options?: PlanNameOptions): Promise<string> {
 	const fallback = () => slugifyPlanName(prompt);
 

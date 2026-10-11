@@ -27,8 +27,7 @@ const VIRTUAL_MODEL_API = "pi-virtual";
  */
 export function modelUsesExtensionRegisteredProvider(ctx: ExtensionContext, ref: ModelRef): boolean {
 	if (ctx.modelRegistry.getRegisteredProviderIds().includes(ref.provider)) return true;
-	// A model only exists in the registry when an extension registered it, so a virtual
-	// (api === "pi-virtual") model mandates loadExtensions in the child.
+	// Only an extension can register a virtual (api === "pi-virtual") model, so one mandates loadExtensions in the child.
 	return ctx.modelRegistry.find(ref.provider, ref.id)?.api === VIRTUAL_MODEL_API;
 }
 
