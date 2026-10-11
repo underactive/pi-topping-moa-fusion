@@ -60,6 +60,18 @@ if (taskArg?.includes("child-system-and-usage")) {
 	process.stdout.write(`${events.join("\n")}\n`);
 	process.exit(0);
 }
+if (taskArg?.includes("child-long-message-end")) {
+	const longText = "x".repeat(70 * 1024);
+	const event = JSON.stringify({
+		type: "message_end",
+		message: { role: "assistant", content: [{ type: "text", text: longText }] },
+	});
+	for (let offset = 0; offset < event.length; offset += 16_384) {
+		await new Promise((resolve) => process.stdout.write(event.slice(offset, offset + 16_384), resolve));
+	}
+	await new Promise((resolve) => process.stdout.write("\n", resolve));
+	process.exit(0);
+}
 if (taskArg?.includes("child-signal-term")) {
 	process.kill(process.pid, "SIGTERM");
 	setInterval(() => {}, 1000);
@@ -120,6 +132,13 @@ if (taskArg?.includes("child-signal-term")) {
 	assert.equal(malformedResult.usage.cost, 0);
 	assert.equal(malformedResult.usage.toolCalls, 1);
 	assert.equal(Number.isFinite(malformedResult.usage.output), true);
+
+	const longMessageEndResult = await runSingleAgent(
+		process.cwd(), agents, "fixture", "child-long-message-end", undefined, undefined, undefined,
+	);
+	assert.equal(longMessageEndResult.messages.length, 1);
+	assert.equal(longMessageEndResult.messages[0].content[0].text, "x".repeat(70 * 1024));
+	assert.doesNotMatch(longMessageEndResult.stderr, /event parse error/);
 
 	const progress = [];
 	const systemAndUsageResult = await runSingleAgent(

@@ -390,9 +390,14 @@ export async function runSingleAgent(
 
 			proc.stdout.on("data", (data) => {
 				resetIdleTimer();
-				buffer += data.toString();
-				const lines = buffer.split("\n");
-				buffer = (lines.pop() || "").slice(-MAX_DIAGNOSTIC_CHARS);
+				const chunk = data.toString();
+				const newline = chunk.lastIndexOf("\n");
+				if (newline === -1) {
+					buffer += chunk;
+					return;
+				}
+				const lines = (buffer + chunk.slice(0, newline)).split("\n");
+				buffer = chunk.slice(newline + 1);
 				for (const line of lines) processLine(line);
 			});
 
