@@ -91,7 +91,8 @@ export interface RunSingleAgentOptions {
 	/**
 	 * Load all configured pi extensions in the child process. Retained as a
 	 * fallback for extension-registered providers whose entry point cannot be
-	 * isolated explicitly.
+	 * isolated explicitly. Such a child also gets --no-mcp when the spawned pi
+	 * supports it, because loading all extensions keeps pi's built-in MCP.
 	 */
 	loadExtensions?: boolean;
 	/**
@@ -190,8 +191,7 @@ export async function runSingleAgent(
 	}
 
 	// argv entries are C strings: a NUL makes spawn throw before execve.
-	// Follow-up (out of scope): pass the task via temp file or stdin instead of
-	// argv, which would also remove the E2BIG class of failures.
+	// Passing the task via a temp file or stdin instead of argv would remove this failure and the E2BIG class with it.
 	if (task.includes("\0")) {
 		const message = "Task contains a NUL byte and cannot be passed as a process argument";
 		currentResult.exitCode = 1;

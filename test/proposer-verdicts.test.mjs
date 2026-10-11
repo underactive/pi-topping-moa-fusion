@@ -2,9 +2,10 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-const { buildVerdictContract, parseProposerVerdicts, missingVerdictSlots, buildVerdictRetryTask } = await import(
+const { buildVerdictContract, parseProposerVerdicts, missingVerdictSlots, buildVerdictRetryHeader } = await import(
 	"../src/moa/verdicts.ts"
 );
+const { buildRetryCorrection } = await import("../src/moa/planlessRetry.ts");
 
 const verdictsBlock = [
 	"## Proposer Verdicts",
@@ -61,13 +62,16 @@ assert.ok(contract.includes("## Proposer Verdicts"), "contract names the require
 assert.ok(contract.includes("Proposer 1, Proposer 3"), "contract lists the exact fed slots");
 assert.ok(contract.includes("rejected and sent back"), "contract states the enforcement consequence");
 
-// ── buildVerdictRetryTask ─────────────────────────────────────────────────
-const retry = buildVerdictRetryTask("the original task", "a plan with no verdicts", ["Proposer 2"]);
-assert.ok(retry.startsWith("the original task"), "retry leads with the original task");
+// ── shipped verdict retry correction ─────────────────────────────────────
+const retry = buildRetryCorrection(buildVerdictRetryHeader(["Proposer 2"]), "a plan with no verdicts");
 assert.ok(retry.includes("no verdict was found for Proposer 2"), "retry names the missing slots");
 assert.ok(retry.includes("a plan with no verdicts"), "retry quotes the previous output");
-assert.ok(buildVerdictRetryTask("t", "", ["Proposer 1"]).includes("(no output)"), "blank previous output is labelled");
-assert.doesNotMatch(buildVerdictRetryTask("t", 'before """ after', ["Proposer 1"]), /before """ after/, "quoted output cannot escape its delimiter");
+assert.ok(buildRetryCorrection(buildVerdictRetryHeader(["Proposer 1"]), "").includes("(no output)"), "blank previous output is labelled");
+assert.doesNotMatch(
+	buildRetryCorrection(buildVerdictRetryHeader(["Proposer 1"]), 'before """ after'),
+	/before """ after/,
+	"quoted output cannot escape its delimiter",
+);
 
 // ── orchestration wiring (source contract) ────────────────────────────────
 const root = path.resolve(import.meta.dirname, "..");

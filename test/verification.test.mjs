@@ -262,11 +262,11 @@ None.
 // ── buildVerifierTask embeds every evidence section + the contract ───────
 {
 	const task = buildVerifierTask({
-		plan: "# Frozen Plan\n1. Add the widget\n2. Wire it up",
-		implementerReport: "I added the widget and wired everything up flawlessly.",
+		plan: "# Frozen Plan\u0000\n1. Add the widget\n2. Wire it up",
+		implementerReport: "I added the widget\u0000 and wired everything up flawlessly.",
 		diff: "diff --git a/src/widget.ts b/src/widget.ts\n+export const widget = 1;",
 		scriptResults: [
-			{ script: "test", command: "npm run test", status: "fail", exitCode: 1, relevantOutput: "AssertionError: nope" },
+			{ script: "test", command: "npm run test", status: "fail", exitCode: 1, relevantOutput: "AssertionError\u0000: nope" },
 		],
 		cwd: "/repo",
 	});
@@ -284,13 +284,15 @@ None.
 	// The script gate results are handed over as evidence.
 	assert.match(task, /npm run test → FAIL/);
 	assert.match(task, /AssertionError: nope/);
+	assert.doesNotMatch(task, /\u0000/, "quoted model output must not contain NUL");
 	// The parseable output contract is inline.
 	assert.match(task, /\*\*Verdict:\*\* complete \| partial \| incomplete \| cannot-verify/);
 	assert.match(task, /## Step Verdicts/);
 	assert.match(task, /### Gaps/);
-	const criteriaTask = buildVerifierTask({ plan: "# P", implementerReport: undefined, diff: null, scriptResults: [], cwd: "/repo", criteria: [{ id: "C1", text: "Widget exists — src/widget.ts" }] });
+	const criteriaTask = buildVerifierTask({ plan: "# P", implementerReport: undefined, diff: null, scriptResults: [], cwd: "/repo", criteria: [{ id: "C1", text: "Widget\u0000 exists — src/widget.ts" }] });
 	assert.match(criteriaTask, /## Verification criteria/);
 	assert.match(criteriaTask, /## Criteria Verdicts/);
+	assert.doesNotMatch(criteriaTask, /\u0000/, "criteria quoted into the verifier task must not contain NUL");
 
 	// A run with no scripts / no diff still produces a coherent task.
 	const bare = buildVerifierTask({ plan: "# P", implementerReport: undefined, diff: null, scriptResults: [], cwd: "/repo" });

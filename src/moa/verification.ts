@@ -35,6 +35,7 @@ import { CancelRun, type CancelSession } from "../runtime/cancelRun.ts";
 import { formatMutationWarning, MutationTripwire } from "../runtime/mutationTripwire.ts";
 import { getFinalOutput, getResultOutput, isFailedResult, type SingleResult } from "../runtime/results.ts";
 import { runSingleAgent } from "../runtime/runner.ts";
+import { stripControlCharacters } from "../shared/controlChars.ts";
 import { modelRefLabel, TRIGGER_TURN } from "../shared/modelRefs.ts";
 import { activityLoopCount } from "../ui/agentStatus.ts";
 import { showVerificationFindings } from "../ui/verificationFindingsOverlay.ts";
@@ -170,26 +171,30 @@ export function buildVerifierTask(input: {
 	criteria?: VerificationCriterion[];
 }): string {
 	const { plan, implementerReport, diff, scriptResults, criteria } = input;
-	const reportSection = implementerReport && implementerReport.trim()
-		? implementerReport.trim()
-		: "(The implementer produced no final summary message.)";
+	const safePlan = stripControlCharacters(plan);
+	const safeCriteria = criteria?.map((criterion) => ({
+		id: stripControlCharacters(criterion.id),
+		text: stripControlCharacters(criterion.text),
+	}));
+	const report = implementerReport ? stripControlCharacters(implementerReport).trim() : "";
+	const reportSection = report || "(The implementer produced no final summary message.)";
 	const diffSection = diff && diff.trim()
 		? diff.trim()
 		: "(No git diff available — not a git repository, or no changes detected.)";
-	const outputContract = criteria?.length
-		? `## Required output format\n\nEmit exactly these sections at the end of your reply:\n\n## Criteria Verdicts\n${criteria.map((criterion) => `- **${criterion.id}:** pass | fail | cannot-verify — <evidence: file:line or what is missing>`).join("\n")}\n(one bullet per supplied criterion; no IDs skipped)\n\n## Deviations\n- <anything implemented differently> (or "None.")\n\n## Verification Result\n**Verdict:** complete | partial | incomplete | cannot-verify\n**Summary:** <one paragraph>\n\n### Gaps\n- <unmet criterion> — <evidence>\n\nUse complete only when every criterion is pass and every provided check passed. Prefer cannot-verify over a guessed pass.`
+	const outputContract = safeCriteria?.length
+		? `## Required output format\n\nEmit exactly these sections at the end of your reply:\n\n## Criteria Verdicts\n${safeCriteria.map((criterion) => `- **${criterion.id}:** pass | fail | cannot-verify — <evidence: file:line or what is missing>`).join("\n")}\n(one bullet per supplied criterion; no IDs skipped)\n\n## Deviations\n- <anything implemented differently> (or "None.")\n\n## Verification Result\n**Verdict:** complete | partial | incomplete | cannot-verify\n**Summary:** <one paragraph>\n\n### Gaps\n- <unmet criterion> — <evidence>\n\nUse complete only when every criterion is pass and every provided check passed. Prefer cannot-verify over a guessed pass.`
 		: VERIFIER_OUTPUT_CONTRACT;
 	const gateSection = scriptResults.length > 0
 		? scriptResults
-			.map((r) => `- ${r.command} → ${r.status.toUpperCase()} (exit ${r.exitCode})\n\`\`\`\n${r.relevantOutput}\n\`\`\``)
+			.map((r) => `- ${r.command} → ${r.status.toUpperCase()} (exit ${r.exitCode})\n\`\`\`\n${stripControlCharacters(r.relevantOutput)}\n\`\`\``)
 			.join("\n\n")
 		: "(No check/lint/test scripts were discovered in package.json.)";
 
 	return [
 		VERIFIER_TASK_PREAMBLE,
 		"---",
-		`## Approved plan (source of truth)\nVerify the working tree against every step of this plan:\n\n${plan}`,
-		criteria?.length ? `## Verification criteria (authoritative pass/fail checklist)\n${criteria.map((criterion) => `- **${criterion.id}:** ${criterion.text}`).join("\n")}\n\nWhen criteria are supplied, emit ## Criteria Verdicts with one \`- **C<n>:** pass | fail | cannot-verify — evidence\` bullet for every criterion and no skipped ids, then ## Deviations and the required ## Verification Result. Use complete only when every criterion is pass; use cannot-verify rather than guessing.` : "",
+		`## Approved plan (source of truth)\nVerify the working tree against every step of this plan:\n\n${safePlan}`,
+		safeCriteria?.length ? `## Verification criteria (authoritative pass/fail checklist)\n${safeCriteria.map((criterion) => `- **${criterion.id}:** ${criterion.text}`).join("\n")}\n\nWhen criteria are supplied, emit ## Criteria Verdicts with one \`- **C<n>:** pass | fail | cannot-verify — evidence\` bullet for every criterion and no skipped ids, then ## Deviations and the required ## Verification Result. Use complete only when every criterion is pass; use cannot-verify rather than guessing.` : "",
 		"---",
 		`## Implementer's self-report (UNTRUSTED CLAIM — not evidence)\n${reportSection}`,
 		"---",

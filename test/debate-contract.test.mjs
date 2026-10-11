@@ -65,6 +65,8 @@ assert.ok(truncated.length < 20_000, "prior is capped well below its original le
 const quotePrior = 'has """ triple quotes';
 const quoted = buildRoundTask("t", 0, 2, 2, quotePrior, []);
 assert.match(quoted, /has '' triple quotes/, "embedded triple quotes are defanged");
+const controlCharacterPrior = buildRoundTask("t", 0, 2, 2, "before\0after", []);
+assert.doesNotMatch(controlCharacterPrior, /\0/, "control characters are stripped before priors enter the task");
 
 const retry = buildDebateRetryTask("original task", "stopped early");
 assert.match(retry, /original task/);

@@ -4,6 +4,7 @@ import type { AgentConfig } from "../agents/discovery.ts";
 import { CancelRun, type CancelSession } from "../runtime/cancelRun.ts";
 import { getFinalOutput, isFailedResult } from "../runtime/results.ts";
 import { runSingleAgent } from "../runtime/runner.ts";
+import { stripControlCharacters } from "../shared/controlChars.ts";
 import { modelRefLabel, type ModelRef, type ThinkingLevel } from "../shared/modelRefs.ts";
 import { activityLoopCount } from "../ui/agentStatus.ts";
 import type { ObserveSession } from "../ui/observeOverlay.ts";
@@ -26,7 +27,7 @@ export function buildCriteriaTask(plan: string): string {
 	return [
 		CRITERIA_TASK_PREAMBLE,
 		"---",
-		`## Approved plan (frozen)\n${plan}`,
+		`## Approved plan (frozen)\n${stripControlCharacters(plan)}`,
 		"---",
 		`Your output must contain exactly one ${VERIFICATION_CRITERIA_HEADING} section and no prose outside it. Emit 3–${MAX_VERIFICATION_CRITERIA} bullets in this exact form:\n- **C<n>:** <observable binary condition> — <how to check: file, symbol, grep, expected state>\n\nEvery criterion must be checkable by reading the repository only; do not require execution. Cover at least one criterion per plan step in plan order, every named file or call site, and implied regression/scope constraints (such as preserving an existing export or avoiding unrelated files). Never reference proposer labels or model names.`,
 	].join("\n\n");

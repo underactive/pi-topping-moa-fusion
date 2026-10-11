@@ -12,7 +12,6 @@
  */
 
 import { parseConflicts } from "./conflicts.ts";
-import { buildRetryCorrection } from "./planlessRetry.ts";
 
 const VERDICTS_SECTION_RE = /^##\s*Proposer Verdicts\s*$/m;
 const VERDICT_BULLET_RE = /^[-*]\s+\*\*(Proposer \d+):?\*\*:?\s*(.+)$/gm;
@@ -74,8 +73,4 @@ export function missingVerdictSlots(verdictsMarkdown: string | null, labels: str
 
 export function buildVerdictRetryHeader(missing: string[]): string {
 	return `IMPORTANT: Your previous output (quoted below) is rejected because it does not prove you evaluated every proposal: no verdict was found for ${missing.join(", ")}. Re-read those proposals from your input now and re-emit the COMPLETE plan including a \`## Proposer Verdicts\` section with one \`- **Proposer N:** adopted | partial | rejected — reason\` bullet for every proposal you received. Do not drop or alter the rest of the plan beyond what re-evaluating those proposals requires.`;
-}
-
-export function buildVerdictRetryTask(originalTask: string, previousOutput: string, missing: string[]): string {
-	return [originalTask, "", "---", "", buildRetryCorrection(buildVerdictRetryHeader(missing), previousOutput)].join("\n");
 }

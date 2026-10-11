@@ -1,4 +1,5 @@
 import { buildRetryCorrection } from "../moa/planlessRetry.ts";
+import { stripControlCharacters } from "../shared/controlChars.ts";
 
 export const DEBATE_TASK_PREAMBLE =
 	"You are a read-only DEBATER in a multi-round debate between several models. Your output is shown verbatim to the user and reaches your peer debaters — there is no judge, and no agent will merge or verify anything — so argue to convince your peers. You may keep or change your stance in any round. Do not implement anything, edit files, or run commands, builds, or tests; read-only tools are expected and never a blocker. You are running headless: resolve open questions with stated assumptions rather than asking the user or waiting. The required output sections (including the `## Position` argument and the `## Stance` declaration with its `**Stance:**` value) are spelled out in the agent instructions.";
@@ -38,7 +39,7 @@ export function debaterLabel(index: number): string {
 const MAX_PRIOR_CHARS = 16_000;
 
 function quotePrior(text: string): string {
-	const trimmed = text.trim();
+	const trimmed = stripControlCharacters(text).trim();
 	const prior = trimmed.length > MAX_PRIOR_CHARS
 		? `${trimmed.slice(0, MAX_PRIOR_CHARS)}\n[prior position truncated]`
 		: trimmed;

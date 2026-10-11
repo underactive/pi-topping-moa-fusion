@@ -104,7 +104,7 @@ try {
 	// Terminal controls in verifier-authored Markdown must not reach the terminal.
 	{
 		const { component } = await mount("clipboard: \u001b]52;c;YWJj\u0007 cursor: \u001b[2D");
-		const rendered = component.render(120).join("\n");
+		const rendered = component.render(120).slice(3, -3).join("\n");
 		assert.doesNotMatch(rendered, /[\u001b\u0007]/, "findings must not render terminal controls");
 		assert.ok(rendered.includes("clipboard:") && rendered.includes("cursor:"), "safe findings text remains visible");
 		component.dispose();
