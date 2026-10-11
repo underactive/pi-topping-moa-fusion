@@ -96,6 +96,22 @@ if (rest.includes("--version")) {
 	assert.equal(await piSupportsNoMcp({ command: process.execPath, args: [fakePi, "1.1.0"] }), true);
 	assert.equal(await piSupportsNoMcp({ command: path.join(dir, "missing"), args: [] }), false);
 
+	const retryablePi = path.join(dir, "retryable-pi.mjs");
+	const retryableMarker = path.join(dir, "retryable-probe");
+	fs.writeFileSync(
+		retryablePi,
+		`import * as fs from "node:fs";
+if (fs.existsSync(${JSON.stringify(retryableMarker)})) process.stdout.write("1.1.0\\n");
+else {
+	fs.writeFileSync(${JSON.stringify(retryableMarker)}, "failed");
+	process.exit(1);
+}
+`,
+	);
+	const retryableInvocation = { command: process.execPath, args: [retryablePi] };
+	assert.equal(await piSupportsNoMcp(retryableInvocation), false);
+	assert.equal(await piSupportsNoMcp(retryableInvocation), true);
+
 	// ── MCP fixture: an all-extension child cannot reach a write-capable tool ──
 	// The fixture models pi's documented MCP behavior (see fake-pi above); it is
 	// not a live pi run against a configured server, which this environment

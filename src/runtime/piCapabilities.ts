@@ -55,14 +55,17 @@ function probeVersion(invocation: PiInvocation): Promise<string> {
 /**
  * Whether the executable behind `invocation` accepts `--no-mcp`. An executable
  * whose version cannot be determined is treated as unsupported, because an
- * unknown flag would make the child exit instead of run. Results are cached
- * per executable for the life of the process.
+ * unknown flag would make the child exit instead of run. Only determined
+ * results are cached per executable for the life of the process.
  */
 export function piSupportsNoMcp(invocation: PiInvocation): Promise<boolean> {
 	const key = JSON.stringify([invocation.command, invocation.args]);
 	let cached = noMcpSupport.get(key);
 	if (!cached) {
-		cached = probeVersion(invocation).then(versionSupportsNoMcp);
+		cached = probeVersion(invocation).then((output) => {
+			if (parsePiVersion(output) === undefined) noMcpSupport.delete(key);
+			return versionSupportsNoMcp(output);
+		});
 		noMcpSupport.set(key, cached);
 	}
 	return cached;
