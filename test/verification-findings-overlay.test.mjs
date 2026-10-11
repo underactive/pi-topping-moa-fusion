@@ -101,6 +101,15 @@ try {
 		assert.equal(customCalls, 0, `mode ${JSON.stringify(mode)} must not mount the overlay`);
 	}
 
+	// Terminal controls in verifier-authored Markdown must not reach the terminal.
+	{
+		const { component } = await mount("clipboard: \u001b]52;c;YWJj\u0007 cursor: \u001b[2D");
+		const rendered = component.render(120).join("\n");
+		assert.doesNotMatch(rendered, /[\u001b\u0007]/, "findings must not render terminal controls");
+		assert.ok(rendered.includes("clipboard:") && rendered.includes("cursor:"), "safe findings text remains visible");
+		component.dispose();
+	}
+
 	// Close actions honor the configured cancel binding (esc and ctrl+c).
 	for (const key of [ESC, CTRL_C]) {
 		const { component, closed } = await mount();

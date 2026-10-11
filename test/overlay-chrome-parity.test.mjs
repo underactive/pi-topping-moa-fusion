@@ -14,7 +14,7 @@ if (!process.execArgv.includes("--experimental-transform-types")) {
 const { initTheme } = await import("@earendil-works/pi-coding-agent");
 const { visibleWidth } = await import("@earendil-works/pi-tui");
 const { showCancelOverlay } = await import("../src/ui/cancelOverlay.ts");
-const { showObserveOverlay } = await import("../src/ui/observeOverlay.ts");
+const { formatAgentMarkdown, showObserveOverlay } = await import("../src/ui/observeOverlay.ts");
 const { showConflictReview } = await import("../src/ui/conflictOverlay.ts");
 const { showPlanReview } = await import("../src/ui/planReviewOverlay.ts");
 const { showVerificationFindings } = await import("../src/ui/verificationFindingsOverlay.ts");
@@ -40,6 +40,18 @@ function assertRoundedFrame(component, label) {
 	assert.ok(lines.some((line) => line === `├${"─".repeat(74)}┤`), `${label} separator`);
 	assert.deepEqual([...new Set(lines.map(visibleWidth))], [76], `${label} rows keep one frame width`);
 }
+
+const unsafeMarkdown = formatAgentMarkdown({
+	label: "Proposer 1",
+	model: "test/model",
+	task: "test task",
+	messages: [{
+		role: "assistant",
+		content: [{ type: "text", text: "clipboard: \u001b]52;c;YWJj\u0007 cursor: \u001b[2D" }],
+	}],
+	state: "done",
+});
+assert.doesNotMatch(unsafeMarkdown, /[\u001b\u0007]/, "observed transcript text must not contain terminal controls");
 
 try {
 	let cancelComponent;

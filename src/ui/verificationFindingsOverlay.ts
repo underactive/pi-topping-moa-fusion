@@ -1,6 +1,7 @@
 import type { ExtensionContext, KeybindingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import { getMarkdownTheme, keyHint } from "@earendil-works/pi-coding-agent";
-import { Key, Markdown, matchesKey, type Component, type TUI } from "@earendil-works/pi-tui";
+import { Key, Markdown, matchesKey, stripTerminalSequences, type Component, type TUI } from "@earendil-works/pi-tui";
+import { stripControlCharacters } from "../shared/controlChars.ts";
 import { ROUNDED_SINGLE_BOX, createFrame, ratioViewport, safeRenderWidth } from "./chrome.ts";
 
 const OVERLAY_HEIGHT_RATIO = 0.9;
@@ -51,7 +52,7 @@ class VerificationFindingsOverlay implements Component {
 		this.theme = theme;
 		this.keybindings = keybindings;
 		this.done = done;
-		this.markdown = new Markdown(findingsMarkdown, 0, 0, getMarkdownTheme());
+		this.markdown = new Markdown(stripControlCharacters(stripTerminalSequences(findingsMarkdown)), 0, 0, getMarkdownTheme());
 	}
 
 	private viewportLines(): number {

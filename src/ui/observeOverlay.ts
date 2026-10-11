@@ -1,6 +1,7 @@
 import type { Message } from "@earendil-works/pi-ai";
 import { getMarkdownTheme, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
-import { Key, Markdown, matchesKey, truncateToWidth, type Component, type TUI } from "@earendil-works/pi-tui";
+import { Key, Markdown, matchesKey, stripTerminalSequences, truncateToWidth, type Component, type TUI } from "@earendil-works/pi-tui";
+import { stripControlCharacters } from "../shared/controlChars.ts";
 import { transcriptBody, truncateFromStart } from "./agentTranscript.ts";
 import { ROUNDED_SINGLE_BOX, UI_TICK_MS, createFrame, ratioViewport, safeRenderWidth } from "./chrome.ts";
 
@@ -32,7 +33,7 @@ export function formatAgentMarkdown(agent: ObserveAgentData): string {
 	const task = truncateToWidth(agent.task.replace(/\s+/g, " ").trim(), MAX_TASK_WIDTH, "…", false);
 	const header = [`## ${agent.label}`, `_${agent.model} · ${agent.state}_`, "", `**Task:** ${task}`, ""].join("\n");
 	const contentBudget = Math.max(0, MAX_RENDERED_CHARS - header.length - 1);
-	const body = transcriptBody(agent.messages, agent.partial, agent.state, contentBudget);
+	const body = stripControlCharacters(stripTerminalSequences(transcriptBody(agent.messages, agent.partial, agent.state, contentBudget)));
 	const result = `${header}${body}`;
 	return result.length <= MAX_RENDERED_CHARS ? result : truncateFromStart(result, MAX_RENDERED_CHARS);
 }
