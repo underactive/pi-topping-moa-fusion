@@ -64,8 +64,15 @@ export function resolveContextWindow(ctx: ExtensionContext, ref: ModelRef): numb
 	return ctx.modelRegistry.find(ref.provider, ref.id)?.contextWindow;
 }
 
-/** Calculate cumulative cost from the registry rates and the runner's token totals. */
+/**
+ * Cost for a role's usage. Prefers the per-response costs the child reported
+ * (already summed in `usage.cost`), because each response is priced at its own
+ * tier. Falls back to the registry rates over cumulative token totals only
+ * when the child reported no cost; for tiered models that fallback prices the
+ * summed tokens as one request and can overstate the cost.
+ */
 export function resolveModelCost(ctx: ExtensionContext, ref: ModelRef, usage: UsageStats): number | undefined {
+	if (typeof usage.cost === "number" && Number.isFinite(usage.cost) && usage.cost > 0) return usage.cost;
 	const model = ctx.modelRegistry.find(ref.provider, ref.id);
 	if (!model) return undefined;
 	const cost = calculateCost(model, {

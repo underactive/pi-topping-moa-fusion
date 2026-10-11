@@ -128,6 +128,32 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	assert.equal(resolveModelCost({ modelRegistry: { find: () => undefined } }, { provider: "test", id: "missing" }, usage), undefined);
 }
 
+// ── reported per-response cost wins over cumulative registry tiers ────────
+{
+	// Three requests of 60k input + 1k output on a tier that applies above 100k
+	// input tokens. Each request is priced at the base rate; pricing the 180k
+	// cumulative total as one request would use the higher tier (5x overstated).
+	const model = {
+		provider: "test",
+		id: "tiered",
+		cost: {
+			input: 0.1,
+			output: 0.5,
+			cacheRead: 0,
+			cacheWrite: 0,
+			tiers: [{ inputTokensAbove: 100_000, input: 0.5, output: 2.5, cacheRead: 0, cacheWrite: 0 }],
+		},
+	};
+	const ctx = { modelRegistry: { find: () => model } };
+	const perResponse = 0.006 + 0.0005;
+	const usage = { input: 180_000, output: 3_000, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, cost: perResponse * 3 };
+	assert.equal(resolveModelCost(ctx, { provider: "test", id: "tiered" }, usage), perResponse * 3);
+	// No reported cost: registry fallback still applies.
+	const fallback = resolveModelCost(ctx, { provider: "test", id: "tiered" }, { ...usage, cost: 0 });
+	assert.equal(typeof fallback, "number");
+	assert.ok(fallback > perResponse * 3);
+}
+
 // ── context states distinguish unknown from a reported zero ───────────────
 {
 	assert.equal(contextPercent(undefined, CONTEXT_WINDOW).trim(), "—");
