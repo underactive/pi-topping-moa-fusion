@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.3]
+
 ### Added
 
 - Added the opt-in `minimalFanoutHeader` setting to hide the phase/model band and shimmer the active phase name in all progress tables.
@@ -14,19 +16,12 @@
 ### Fixed
 
 - Fan-out, synthesis, verification, debate, and implementation cost rows no longer overstate cost for tiered-price models (e.g. Claude Haiku 5.5). The displayed cost is now the sum of the per-response costs the child reports, each priced at its own tier. Registry rates over cumulative tokens are used only when the child reports no cost.
-- On pi 1.0.4 and later, pi's built-in MCP `codemode`/`tool_search` tools stay available under a `--tools` allowlist, so a read-only child that loads all extensions (extension-registered providers) could reach write-capable MCP servers. Those children now run with `--no-mcp`. Support is probed on the pi executable the child spawns, not the locally installed pi package. Default and isolated children already exclude built-in MCP through `--no-extensions` and are unchanged.
-- Cancelling an implementation while a tool is running no longer starts the verifier; the Implement row settles as cancelled. A provider error before any assistant reply still offers the retry. Known limit: on pi before 1.1, a cancel that arrives just as the implementation turn finishes can still start the verifier.
+- On pi 1.0.4 and later, pi's built-in MCP `codemode`/`tool_search` tools stay available under a `--tools` allowlist, so a read-only child that loads all extensions (extension-registered providers) could reach write-capable MCP servers. Those children now run with `--no-mcp`. Support is probed on the pi executable the child spawns, not the locally installed pi package. Default and isolated children already exclude built-in MCP through `--no-extensions` and are unchanged. Failed or indeterminate version probes are not cached, so later children can retry the capability check.
+- Cancelling an implementation while a tool is running no longer starts the verifier; the Implement row settles as cancelled. A provider error before any assistant reply still offers the retry. Hosts without an `agent_before_settle` boundary still dispatch verification for normal completed implementations. Known limit: on pi before 1.1, a cancel that arrives just as the implementation turn finishes can still start the verifier.
 - `/mf-plan` proposers, synthesizer, and verifier, `/mf-opinion`, `/mf-debate`, and the `mf_plan_subagent` tool no longer fail to spawn a child for `litellm-auto/*` (or any extension-registered virtual model). Such models are registered via pi's `registerVirtualModel`, which keeps their provider out of `getRegisteredProviderIds()`, so the child was launched with a plain `--no-extensions`, stripped the autorouter extension, and died with `Model "litellm-auto/auto" not found`. Extension-registered virtual models are now detected by pi's virtual-model api id and load extensions in the child, matching native extension providers such as claude-bridge.
-
-## [0.4.3]
-
-### Changed
-
-- Verified compatibility with pi 1.0.3: no pi export this extension imports was removed or changed, and typecheck and the full test suite pass against 1.0.3.
-- Updated all four pi development dependencies from 1.0.0 to 1.0.3.
-
-### Fixed
-
+- Control characters cannot reach verifier or debate tasks, the observer transcript, or the verification findings popup. This prevents malformed child output from breaking a subprocess argument or controlling the terminal.
+- Long newline-delimited child stdout events are no longer truncated before parsing.
+- The minimal fan-out header keeps inactive phase headings dim.
 - `/mf-plan` no longer aborts the whole run when a proposer's reply contains a NUL or other control character. Retry tasks now strip control characters (keeping newlines, tabs, and carriage returns) before quoting a previous reply, and accepted proposals are cleaned the same way before synthesis. If a subagent task still cannot be passed as a process argument, only that agent fails, with the reason shown in its progress row, and the remaining proposers continue.
 - On pi 1.0.3, Home and End jump to the top and bottom of the verification findings popup again. pi 1.0.3 moved its `tui.altScreen.top`/`bottom` bindings to Ctrl+Home/Ctrl+End. The popup now accepts those bindings and plain Home/End, which matches the plan review, observer, and menu views. Its hint row shows the configured binding.
 
