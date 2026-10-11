@@ -8,9 +8,11 @@
  * Rows are grouped under `── Plan / Synthesize / Implement / Verify` headings,
  * with a shimmering four-phase chevron band above the header tracing the
  * active phase. In minimal mode, the band is hidden and only the active phase
- * name shimmers — its rule and prefix stay flat. The table stays mounted across the whole run — orchestration
- * hands it to the plan-mode controller on approval, which keeps it alive
- * through in-session implementation and verification.
+ * name shimmers — its rule and prefix stay flat.
+ *
+ * The table stays mounted across the whole run — orchestration hands it to the
+ * plan-mode controller on approval, which keeps it alive through in-session
+ * implementation and verification.
  *
  * Each row's MONITOR activity meter is tinted with the thinking level that row
  * runs under, using that level's native theme color (`thinkingOff` through
@@ -77,7 +79,8 @@ export interface ProposerStatus {
 	turns?: number;
 	/** Tool calls started so far. */
 	toolCalls?: number;
-	/** Cumulative model cost in USD, calculated from registry rates. */
+	/** Cumulative model cost in USD from resolveModelCost: reported per-response
+	 * costs, or registry rates when none are reported. */
 	costUsd?: number;
 	startedAt?: number;
 	/** Set once the agent settles, freezing its elapsed reading. */
@@ -963,11 +966,7 @@ export class MoaProgressTableComponent implements Component {
 				const heading = `── ${label} `;
 				const rule = heading + "─".repeat(Math.max(0, bodyWidth - visibleWidth(heading)));
 				const lit = this.view.minimalFanoutHeader && r.phase === activePhase;
-				lines.push(row(lit
-					? this.phaseNameShimmer(label, bodyWidth, now)
-					: this.view.minimalFanoutHeader
-						? this.paintPhase(false, fitVisible(rule, bodyWidth, { truncationMark: "…", padToWidth: false }), now)
-						: dim(rule)));
+				lines.push(row(lit ? this.phaseNameShimmer(label, bodyWidth, now) : dim(rule)));
 				renderedPhase = true;
 			}
 			const icon =

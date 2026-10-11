@@ -150,9 +150,7 @@ function parseSettingsFile(path: string): MoaConfig {
 			? parsed.useSummaryName
 			: true;
 
-		const minimalFanoutHeader = typeof parsed.minimalFanoutHeader === "boolean"
-			? parsed.minimalFanoutHeader
-			: false;
+		const minimalFanoutHeader = parsed.minimalFanoutHeader === true;
 
 		const agentDefaultsConfigured = parsed.agentDefaultsConfigured === true;
 		const rosters = parseRosters(parsed.rosters);
