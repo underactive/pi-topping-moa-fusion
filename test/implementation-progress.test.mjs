@@ -408,14 +408,13 @@ try {
 			assert.equal(dispatched(state), false, "pi >= 1.1: a tool cancel starts no verifier");
 		}
 
-		// Same cancel on pi 1.0.x: no `aborted` field and pi skips the
-		// before-settle boundary for an aborted run, so permission is never granted.
+		// pi 0.80.4–0.86 has no before-settle boundary; normal turns still dispatch verification.
 		{
 			const { ctx, state, controller } = await settleAfter(({ ctx, controller }) => {
-				runTurn(controller, ctx, { message: assistantMessage({ stopReason: "toolUse" }) });
+				runTurn(controller, ctx);
 				controller.onAgentSettled({ type: "agent_settled" }, ctx);
 			});
-			assert.equal(dispatched(state), false, "pi 1.0.x: a tool cancel starts no verifier");
+			assert.equal(dispatched(state), true, "a normal legacy-host completion dispatches verification without a boundary");
 			controller.onSessionShutdown({ reason: "test" });
 		}
 
@@ -443,17 +442,15 @@ try {
 			controller.onSessionShutdown({ reason: "test" });
 		}
 
-		// Recorded limit (handoff F7): a cancel that lands while the before-settle
-		// boundary is still running grants permission first and then settles with
-		// no `aborted` field on pi < 1.1, so the flag cannot revoke it. pi 1.1
-		// blocks this through `agent_settled.aborted`; the test above covers it.
+		// Older hosts omit `agent_settled.aborted`, so a final toolUse stop must
+		// still prevent a cancelled tool execution from starting verification.
 		{
 			const { ctx, state, controller } = await settleAfter(({ ctx, controller }) => {
 				runTurn(controller, ctx, { message: assistantMessage({ stopReason: "toolUse" }) });
 				controller.onAgentBeforeSettle(boundary(), ctx);
 				controller.onAgentSettled({ type: "agent_settled" }, ctx);
 			});
-			assert.equal(dispatched(state), true, "known limit: a cancel racing the boundary still dispatches on pi < 1.1");
+			assert.equal(dispatched(state), false, "a tool cancel starts no verifier without an aborted field");
 			controller.onSessionShutdown({ reason: "test" });
 		}
 	}

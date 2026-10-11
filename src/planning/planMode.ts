@@ -147,10 +147,9 @@ export function createPlanModeController(pi: ExtensionAPI) {
 	let implementationContextTokens: number | undefined;
 	let implementationTurns = 0;
 	let implementationToolCalls = 0;
-	// Set by onAgentBeforeSettle when verification will dispatch; consumed by
-	// onAgentSettled. pi skips the before-settle boundary when a run was aborted
-	// (and pi < 1.1 has no `agent_settled.aborted`), so a cancel during tool
-	// execution leaves this false and cannot start a paid verifier.
+	// Older pi hosts have no before-settle boundary; enforce its veto only after
+	// this host has exposed the boundary.
+	let settleBoundarySeen = false;
 	let verificationPermittedAtSettle = false;
 	let providerEnvBeforePlanMode: Record<string, string | undefined> | undefined;
 	const persistence = new PlanModeStatePersistence(pi);
@@ -578,8 +577,8 @@ export function createPlanModeController(pi: ExtensionAPI) {
 				// lets the meter reset rather than metering the correction as output.
 				const output = implementationOutputTracker?.snapshot();
 				if (output && activeProgressWidget) activeProgressWidget.updateRoleOutput("Implement", output.tokens, output.revision);
+				implementationUsage ??= { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, cost: 0, turns: 0, toolCalls: 0 };
 				if (msg.usage) {
-					implementationUsage ??= { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, cost: 0, turns: 0, toolCalls: 0 };
 					implementationUsage.input += nonnegative(msg.usage.input);
 					implementationUsage.output += nonnegative(msg.usage.output);
 					implementationUsage.cacheRead += nonnegative(msg.usage.cacheRead);
@@ -597,7 +596,7 @@ export function createPlanModeController(pi: ExtensionAPI) {
 						implementationContextTokens,
 						implementationTurns,
 						implementationToolCalls,
-						resolveModelCost(ctx, implementationHandoff.model, implementationUsage ?? { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, cost: 0, turns: 0, toolCalls: 0 }),
+						resolveModelCost(ctx, implementationHandoff.model, implementationUsage),
 					);
 				}
 				implementationPartial.clear();
@@ -609,8 +608,25 @@ export function createPlanModeController(pi: ExtensionAPI) {
 			}
 		},
 		onAgentBeforeSettle: (event: AgentBeforeSettleEvent, ctx: ExtensionContext) => {
+			settleBoundarySeen = true;
 			verificationPermittedAtSettle = false;
 			try {
+				const stopReason = lastImplementationStopReason;
+				// KEEP IN LOCKSTEP with onAgentSettled's verification branch below.
+				// exit_plan_mode marks implementation pending before the follow-up has
+				// run, so implementationTurns distinguishes that planning boundary.
+				const verificationWillDispatch = implementationPending
+					&& implementationTurns > 0
+					&& event.context.pendingMessages.length === 0
+					&& event.outcome !== "aborted"
+					&& event.outcome !== "error"
+					&& !implementationTurnFailed(stopReason)
+					&& stopReason !== "aborted"
+					&& stopReason !== "toolUse"
+					&& implementationHandoff !== undefined
+					&& (implementationHandoff.verifier ?? loadMoaConfig().verifier) !== undefined;
+				verificationPermittedAtSettle = verificationWillDispatch;
+
 				const branch = readBranchEntries(ctx);
 				const persistedOmissions = new Set(
 					branch
@@ -634,20 +650,6 @@ export function createPlanModeController(pi: ExtensionAPI) {
 					drafts.push(...collectOmissionDrafts(branch, isVerificationPendingEntry, omittedEntryIds));
 				}
 
-				const stopReason = lastImplementationStopReason;
-				// KEEP IN LOCKSTEP with onAgentSettled's verification branch below.
-				// exit_plan_mode marks implementation pending before the follow-up has
-				// run, so implementationTurns distinguishes that planning boundary.
-				const verificationWillDispatch = implementationPending
-					&& implementationTurns > 0
-					&& event.context.pendingMessages.length === 0
-					&& event.outcome !== "aborted"
-					&& event.outcome !== "error"
-					&& !implementationTurnFailed(stopReason)
-					&& stopReason !== "aborted"
-					&& implementationHandoff !== undefined
-					&& (implementationHandoff.verifier ?? loadMoaConfig().verifier) !== undefined;
-				verificationPermittedAtSettle = verificationWillDispatch;
 				if (verificationWillDispatch) {
 					drafts.push({
 						type: "custom_message",
@@ -675,7 +677,7 @@ export function createPlanModeController(pi: ExtensionAPI) {
 			implementationPending = false;
 			// pi >= 1.1 reports a cancel that never produced an aborted assistant
 			// message (e.g. cancelled mid-tool); older pi omits the field.
-			const runAborted = (event as { aborted?: boolean }).aborted === true;
+			const runAborted = event.aborted === true;
 			const stopReason = lastImplementationStopReason;
 			const report = lastImplementationReport;
 			lastImplementationStopReason = undefined;
@@ -714,11 +716,10 @@ export function createPlanModeController(pi: ExtensionAPI) {
 					.catch(reportFlowFailure("Implementation retry"));
 				return;
 			}
-			// A user-cancelled implementation must NOT be verified. implementationTurnFailed
-			// returns false for "aborted" (so the retry flow above is skipped), so this
-			// explicit guard is required before the verification branch.
-			if (stopReason === "aborted" || runAborted) return;
-			if (!verificationPermitted) return;
+			// Older hosts omit the settled aborted flag for mid-tool cancellation, leaving
+			// toolUse as the last stop reason.
+			if (stopReason === "aborted" || stopReason === "toolUse" || runAborted) return;
+			if (settleBoundarySeen && !verificationPermitted) return;
 			if (!implementationHandoff) return;
 			// KEEP IN LOCKSTEP with verificationWillDispatch in onAgentBeforeSettle.
 			const verifier = implementationHandoff.verifier ?? loadMoaConfig().verifier;
