@@ -147,6 +147,11 @@ export function createPlanModeController(pi: ExtensionAPI) {
 	let implementationContextTokens: number | undefined;
 	let implementationTurns = 0;
 	let implementationToolCalls = 0;
+	// Set by onAgentBeforeSettle when verification will dispatch; consumed by
+	// onAgentSettled. pi skips the before-settle boundary when a run was aborted
+	// (and pi < 1.1 has no `agent_settled.aborted`), so a cancel during tool
+	// execution leaves this false and cannot start a paid verifier.
+	let verificationPermittedAtSettle = false;
 	let providerEnvBeforePlanMode: Record<string, string | undefined> | undefined;
 	const persistence = new PlanModeStatePersistence(pi);
 	// Tracks whether rpiv's ask_user_question (or whichever extension registers
@@ -181,6 +186,7 @@ export function createPlanModeController(pi: ExtensionAPI) {
 		implementationContextTokens = undefined;
 		implementationTurns = 0;
 		implementationToolCalls = 0;
+		verificationPermittedAtSettle = false;
 	};
 	const resetImplementationState = (): void => {
 		implementationPending = false;
@@ -603,6 +609,7 @@ export function createPlanModeController(pi: ExtensionAPI) {
 			}
 		},
 		onAgentBeforeSettle: (event: AgentBeforeSettleEvent, ctx: ExtensionContext) => {
+			verificationPermittedAtSettle = false;
 			try {
 				const branch = readBranchEntries(ctx);
 				const persistedOmissions = new Set(
@@ -640,6 +647,7 @@ export function createPlanModeController(pi: ExtensionAPI) {
 					&& stopReason !== "aborted"
 					&& implementationHandoff !== undefined
 					&& (implementationHandoff.verifier ?? loadMoaConfig().verifier) !== undefined;
+				verificationPermittedAtSettle = verificationWillDispatch;
 				if (verificationWillDispatch) {
 					drafts.push({
 						type: "custom_message",
@@ -659,10 +667,15 @@ export function createPlanModeController(pi: ExtensionAPI) {
 				return undefined;
 			}
 		},
-		onAgentSettled: (_event: AgentSettledEvent, ctx: ExtensionContext) => {
+		onAgentSettled: (event: AgentSettledEvent, ctx: ExtensionContext) => {
 			updateStatus(ctx);
+			const verificationPermitted = verificationPermittedAtSettle;
+			verificationPermittedAtSettle = false;
 			if (!implementationPending) return;
 			implementationPending = false;
+			// pi >= 1.1 reports a cancel that never produced an aborted assistant
+			// message (e.g. cancelled mid-tool); older pi omits the field.
+			const runAborted = (event as { aborted?: boolean }).aborted === true;
 			const stopReason = lastImplementationStopReason;
 			const report = lastImplementationReport;
 			lastImplementationStopReason = undefined;
@@ -671,9 +684,9 @@ export function createPlanModeController(pi: ExtensionAPI) {
 			// Settle the Implement row before any retry/verify routing. Aborted
 			// runs stop the table outright (no verification follows).
 			if (activeProgressWidget) {
-				if (implementationTurnFailed(stopReason)) {
+				if (implementationTurnFailed(stopReason) && !runAborted) {
 					activeProgressWidget.settleRoleRow("Implement", "error");
-				} else if (stopReason === "aborted") {
+				} else if (stopReason === "aborted" || runAborted) {
 					activeProgressWidget.settleRoleRow("Implement", "cancelled");
 					stopActiveProgressWidget();
 				} else {
@@ -696,7 +709,7 @@ export function createPlanModeController(pi: ExtensionAPI) {
 					// ctx is stale (replaced/reloaded); nothing left to notify against.
 				}
 			};
-			if (implementationTurnFailed(stopReason) && implementationHandoff) {
+			if (implementationTurnFailed(stopReason) && implementationHandoff && !runAborted) {
 				void runImplementationRetryFlow(ctx, moaRunHost, implementationHandoff)
 					.catch(reportFlowFailure("Implementation retry"));
 				return;
@@ -704,7 +717,8 @@ export function createPlanModeController(pi: ExtensionAPI) {
 			// A user-cancelled implementation must NOT be verified. implementationTurnFailed
 			// returns false for "aborted" (so the retry flow above is skipped), so this
 			// explicit guard is required before the verification branch.
-			if (stopReason === "aborted") return;
+			if (stopReason === "aborted" || runAborted) return;
+			if (!verificationPermitted) return;
 			if (!implementationHandoff) return;
 			// KEEP IN LOCKSTEP with verificationWillDispatch in onAgentBeforeSettle.
 			const verifier = implementationHandoff.verifier ?? loadMoaConfig().verifier;

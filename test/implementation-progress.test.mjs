@@ -113,6 +113,15 @@ function adoptedRun() {
 	return { ctx, state, controller, widget };
 }
 
+const boundary = (overrides = {}) => ({
+	type: "agent_before_settle",
+	entries: [],
+	continue: false,
+	context: { contextEntries: [], contextMessages: [], llmMessages: [], pendingMessages: [], canContinue: false },
+	outcome: "completed",
+	...overrides,
+});
+
 const implementRow = (widget) => widget.progressRows().find((r) => r.phase === "Implement");
 
 const assistantMessage = (overrides = {}) => ({
@@ -327,6 +336,9 @@ try {
 		const { ctx, controller } = adoptedRun();
 		controller.setImplementationHandoff({ ...HANDOFF, verifier: SYNTHESIZER });
 		runTurn(controller, ctx, { message: assistantMessage({ stopReason }) });
+		// pi runs the before-settle boundary on a normal finish; verification only
+		// dispatches after it grants permission.
+		controller.onAgentBeforeSettle(boundary(), ctx);
 		const staleError = () => new Error("This extension ctx is stale after session replacement or reload.");
 		const staleCtx = {
 			get ui() { throw staleError(); },
@@ -344,6 +356,104 @@ try {
 			assert.deepEqual(unhandled, [], `stopReason=${stopReason}: a stale ctx in the post-settle flow must be swallowed, not crash the process`);
 		} finally {
 			process.off("unhandledRejection", onUnhandled);
+			controller.onSessionShutdown({ reason: "test" });
+		}
+	}
+
+	// ── cancel handling: verification dispatches only on an un-aborted settle ──
+	// A missing plan file makes a dispatched verification report "Verification
+	// skipped" through ctx.ui.notify, which is the observable dispatch signal.
+	{
+		const verifyHandoff = { ...HANDOFF, plan: "", planFilePath: path.join(agentDir, "missing-plan.md"), verifier: SYNTHESIZER };
+		const dispatched = (state) => state.notices.some((n) => /Verification skipped/.test(n.msg));
+		const settleAfter = async (arrange) => {
+			const { ctx, state, controller, widget } = adoptedRun();
+			controller.setImplementationHandoff(verifyHandoff);
+			arrange({ ctx, controller });
+			await new Promise((resolve) => setImmediate(resolve));
+			return { ctx, state, controller, widget };
+		};
+
+		// Normal completion: boundary grants permission, verifier dispatches.
+		{
+			const { ctx, state, controller } = await settleAfter(({ ctx, controller }) => {
+				runTurn(controller, ctx);
+				controller.onAgentBeforeSettle(boundary(), ctx);
+				controller.onAgentSettled({ type: "agent_settled", aborted: false }, ctx);
+			});
+			assert.equal(dispatched(state), true, "a normal completion dispatches verification");
+			controller.onSessionShutdown({ reason: "test" });
+		}
+
+		// Cancel during an assistant reply: aborted message, no retry, no verifier.
+		{
+			const { ctx, state, controller, widget } = await settleAfter(({ ctx, controller }) => {
+				runTurn(controller, ctx, { message: assistantMessage({ stopReason: "aborted" }) });
+				controller.onAgentSettled({ type: "agent_settled", aborted: true }, ctx);
+			});
+			assert.equal(implementRow(widget).state, "cancelled");
+			assert.equal(dispatched(state), false, "a reply cancel starts no verifier");
+			assert.equal(state.notices.some((n) => /Implementation failed/.test(n.msg)), false, "a reply cancel starts no retry");
+		}
+
+		// Cancel during tool execution: the last assistant message ended in
+		// toolUse. pi >= 1.1 reports aborted:true on the settled event.
+		{
+			const { ctx, state, controller, widget } = await settleAfter(({ ctx, controller }) => {
+				runTurn(controller, ctx, { message: assistantMessage({ stopReason: "toolUse" }) });
+				controller.onAgentBeforeSettle(boundary(), ctx);
+				controller.onAgentSettled({ type: "agent_settled", aborted: true }, ctx);
+			});
+			assert.equal(implementRow(widget).state, "cancelled", "a tool-cancel settles the row as cancelled");
+			assert.equal(dispatched(state), false, "pi >= 1.1: a tool cancel starts no verifier");
+		}
+
+		// Same cancel on pi 1.0.x: no `aborted` field and pi skips the
+		// before-settle boundary for an aborted run, so permission is never granted.
+		{
+			const { ctx, state, controller } = await settleAfter(({ ctx, controller }) => {
+				runTurn(controller, ctx, { message: assistantMessage({ stopReason: "toolUse" }) });
+				controller.onAgentSettled({ type: "agent_settled" }, ctx);
+			});
+			assert.equal(dispatched(state), false, "pi 1.0.x: a tool cancel starts no verifier");
+			controller.onSessionShutdown({ reason: "test" });
+		}
+
+		// Permission is consumed by one settle and re-evaluated per boundary: a
+		// later boundary that will not dispatch (pending messages) revokes it.
+		{
+			const { ctx, state, controller } = await settleAfter(({ ctx, controller }) => {
+				runTurn(controller, ctx);
+				controller.onAgentBeforeSettle(boundary(), ctx);
+				controller.onAgentBeforeSettle(boundary({ context: { contextEntries: [], contextMessages: [], llmMessages: [], pendingMessages: [{}], canContinue: true } }), ctx);
+				controller.onAgentSettled({ type: "agent_settled" }, ctx);
+			});
+			assert.equal(dispatched(state), false, "a boundary that will not dispatch revokes earlier permission");
+			controller.onSessionShutdown({ reason: "test" });
+		}
+
+		// Provider error before any assistant message still starts the retry.
+		{
+			const { state, controller } = await settleAfter(({ ctx, controller }) => {
+				controller.onAgentSettled({ type: "agent_settled", aborted: false }, ctx);
+			});
+			await new Promise((resolve) => setTimeout(resolve, 0));
+			assert.ok(state.notices.some((n) => /Implementation failed/.test(n.msg)), "a provider error with no reply still offers retry");
+			assert.equal(dispatched(state), false);
+			controller.onSessionShutdown({ reason: "test" });
+		}
+
+		// Recorded limit (handoff F7): a cancel that lands while the before-settle
+		// boundary is still running grants permission first and then settles with
+		// no `aborted` field on pi < 1.1, so the flag cannot revoke it. pi 1.1
+		// blocks this through `agent_settled.aborted`; the test above covers it.
+		{
+			const { ctx, state, controller } = await settleAfter(({ ctx, controller }) => {
+				runTurn(controller, ctx, { message: assistantMessage({ stopReason: "toolUse" }) });
+				controller.onAgentBeforeSettle(boundary(), ctx);
+				controller.onAgentSettled({ type: "agent_settled" }, ctx);
+			});
+			assert.equal(dispatched(state), true, "known limit: a cancel racing the boundary still dispatches on pi < 1.1");
 			controller.onSessionShutdown({ reason: "test" });
 		}
 	}
