@@ -14,6 +14,7 @@ import type { AgentConfig } from "../agents/discovery.ts";
 import { normalizeMaxConcurrentAgents } from "../config/settings.ts";
 import type { ThinkingLevel } from "../shared/modelRefs.ts";
 import { OutputActivityTracker, PartialAssistantAssembler, formatToolActivity } from "./activityTracking.ts";
+import { piSupportsNoMcp, type PiInvocation } from "./piCapabilities.ts";
 import { escalateKill, mapWithConcurrencyLimit, trackedProcesses } from "./processPool.ts";
 import { getFinalOutput, type SingleResult } from "./results.ts";
 import {
@@ -70,7 +71,7 @@ export function getReadOnlyAgentTools(configuredTools?: string[]): string[] {
 	return configuredTools.filter((tool) => READ_ONLY_AGENT_TOOL_SET.has(tool));
 }
 
-function getPiInvocation(args: string[]): { command: string; args: string[] } {
+function getPiInvocation(args: string[]): PiInvocation {
 	const currentScript = process.argv[1];
 	const isBunVirtualScript = currentScript?.startsWith("/$bunfs/root/");
 	if (currentScript && !isBunVirtualScript && fs.existsSync(currentScript)) {
@@ -118,6 +119,11 @@ export interface RunSingleAgentOptions {
 	resolveOnAbort?: boolean;
 	/** Abort grace period; exposed for focused process-boundary tests. */
 	killTimeoutMs?: number;
+	/**
+	 * Replaces the discovered pi executable (the child args are appended).
+	 * Exposed for focused process-boundary tests.
+	 */
+	piInvocation?: PiInvocation;
 }
 
 export async function runSingleAgent(
@@ -217,11 +223,24 @@ export async function runSingleAgent(
 			args.push("--append-system-prompt", tmpPromptPath);
 		}
 
+		// An all-extension child keeps pi's built-in MCP, whose codemode and
+		// tool_search tools can reach write-capable MCP servers regardless of the
+		// read-only --tools allowlist (pi >= 1.0.4 keeps MCP tools registered under
+		// a plain allowlist). Disable it, but only when the executable this child
+		// will run knows the flag. The default and isolated paths already pass
+		// --no-extensions, which excludes built-in MCP.
+		if (options.loadExtensions && !options.extensionPath) {
+			const probe = options.piInvocation ?? getPiInvocation([]);
+			if (await piSupportsNoMcp(probe)) args.push("--no-mcp");
+		}
+
 		args.push(`Task: ${task}`);
 		let wasAborted = false;
 
 		const exitCode = await new Promise<number>((resolve) => {
-			const invocation = getPiInvocation(args);
+			const invocation = options.piInvocation
+				? { command: options.piInvocation.command, args: [...options.piInvocation.args, ...args] }
+				: getPiInvocation(args);
 
 			const appendDiagnostics = (diagnostics: string) => {
 				currentResult.stderr = (currentResult.stderr + diagnostics).slice(-MAX_DIAGNOSTIC_CHARS);
