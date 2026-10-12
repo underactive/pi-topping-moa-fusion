@@ -2,7 +2,7 @@
 
 ## [Unreleased]
 
-## [0.4.3]
+## [0.4.4]
 
 ### Added
 
@@ -12,6 +12,7 @@
 
 - Verified compatibility with pi 1.1.0: no pi export this extension imports was removed or changed, and typecheck and the full test suite pass against 1.1.0.
 - Updated all four pi development dependencies from 1.0.3 to 1.1.0.
+- README and related comments clarify planning, verification, and subagent tool behavior.
 
 ### Fixed
 
@@ -22,6 +23,17 @@
 - Control characters cannot reach verifier or debate tasks, the observer transcript, or the verification findings popup. This prevents malformed child output from breaking a subprocess argument or controlling the terminal.
 - Long newline-delimited child stdout events are no longer truncated before parsing.
 - The minimal fan-out header keeps inactive phase headings dim.
+- The selected conflict tab in the plan review overlay now uses a wider label with wrapping. Inactive tabs keep the short width on the same row.
+
+## [0.4.3]
+
+### Changed
+
+- Verified compatibility with pi 1.0.3: no pi export this extension imports was removed or changed, and typecheck and the full test suite pass against 1.0.3.
+- Updated all four pi development dependencies from 1.0.0 to 1.0.3.
+
+### Fixed
+
 - `/mf-plan` no longer aborts the whole run when a proposer's reply contains a NUL or other control character. Retry tasks now strip control characters (keeping newlines, tabs, and carriage returns) before quoting a previous reply, and accepted proposals are cleaned the same way before synthesis. If a subagent task still cannot be passed as a process argument, only that agent fails, with the reason shown in its progress row, and the remaining proposers continue.
 - On pi 1.0.3, Home and End jump to the top and bottom of the verification findings popup again. pi 1.0.3 moved its `tui.altScreen.top`/`bottom` bindings to Ctrl+Home/Ctrl+End. The popup now accepts those bindings and plain Home/End, which matches the plan review, observer, and menu views. Its hint row shows the configured binding.
 
