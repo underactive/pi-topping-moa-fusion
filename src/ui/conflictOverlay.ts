@@ -257,7 +257,8 @@ class ConflictReviewComponent implements Component {
 			const isAnswered = this.answers.has(conflict.id);
 			const box = isAnswered ? "■" : "□";
 			const color = isAnswered ? "success" : "muted";
-			const lbl = truncateToWidth(conflict.label, maxTabLabelLen, "…", false);
+			const maxLen = isActive ? 30 : maxTabLabelLen;
+			const lbl = truncateToWidth(conflict.label, maxLen, "…", false);
 			const text = ` ${box} ${lbl} `;
 			tabParts.push(isActive ? th.bg("selectedBg", th.fg("text", text)) : th.fg(color, text));
 		}

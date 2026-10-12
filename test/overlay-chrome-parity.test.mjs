@@ -12,7 +12,7 @@ if (!process.execArgv.includes("--experimental-transform-types")) {
 }
 
 const { initTheme } = await import("@earendil-works/pi-coding-agent");
-const { visibleWidth } = await import("@earendil-works/pi-tui");
+const { stripTerminalSequences, visibleWidth } = await import("@earendil-works/pi-tui");
 const { showCancelOverlay } = await import("../src/ui/cancelOverlay.ts");
 const { formatAgentMarkdown, showObserveOverlay } = await import("../src/ui/observeOverlay.ts");
 const { showConflictReview } = await import("../src/ui/conflictOverlay.ts");
@@ -91,6 +91,24 @@ try {
 	}]);
 	assertRoundedFrame(conflictComponent, "conflict");
 	conflictComponent.dispose();
+
+	let longLabelConflictComponent;
+	await showConflictReview({
+		mode: "tui",
+		ui: { custom: async (factory) => { longLabelConflictComponent = factory(tui, theme, {}, () => {}); } },
+	}, [{
+		id: "conflict-long-label",
+		label: "Network refresh failure after timeout",
+		prompt: "Choose what happens after timeout.",
+		options: [{ value: "keep", label: "Keep saved data", description: "Keep the saved data.", recommended: true }],
+	}]);
+	const longLabelLines = longLabelConflictComponent.render(40).map(stripTerminalSequences);
+	const tabStart = longLabelLines.findIndex((line) => line.includes("□ Network"));
+	assert.notEqual(tabStart, -1, "selected conflict tab shows its expanded label");
+	assert.ok(longLabelLines[tabStart].includes("Network refresh failure"), "selected conflict tab shows more than three label characters");
+	assert.ok(longLabelLines[tabStart + 1].includes("after…"), "selected conflict tab wraps its 30-character label");
+	assert.ok(longLabelLines[tabStart + 1].includes("✓ Submit"), "the tab bar keeps the other tabs inline after wrapping");
+	longLabelConflictComponent.dispose();
 
 	let planComponent;
 	await showPlanReview({
