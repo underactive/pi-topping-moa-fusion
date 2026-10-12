@@ -31,10 +31,10 @@ assert.match(verification, /const runVerifier = options\.runSingleAgent \?\? run
 // hardcoded fallback — ever loaded its extension in the verification subprocess.
 assert.match(modelRuntime, /getRegisteredProviderIds\(\)\.includes\(ref\.provider\)/);
 assert.doesNotMatch(modelRuntime, /registeredProviders/);
-// Extension-registered VIRTUAL models (litellm-auto/*) never appear in
+// Extension-registered VIRTUAL models (routesense/*) never appear in
 // getRegisteredProviderIds() — registerVirtualModel keeps them in a separate virtual-model
 // map — so they must be detected by pi's virtual-model api id, not a hardcoded provider
-// name, or their fan-out child dies with 'Model "litellm-auto/auto" not found'.
+// name, or their fan-out child dies with 'Model "routesense/auto" not found'.
 assert.match(modelRuntime, /api === VIRTUAL_MODEL_API/);
 
 // The mf_plan_subagent tool path must opt in too. moa-explore/mf-plan take
