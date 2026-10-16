@@ -2,6 +2,16 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Verified compatibility with pi 1.3.0: no pi export this extension imports was removed or changed, and typecheck and the full test suite pass against 1.3.0.
+- Updated all four pi development dependencies from 1.1.0 to 1.3.0.
+
+### Fixed
+
+- On pi 1.3.0 and later, a bare model id in `moa-explore` or `mf-plan` frontmatter (e.g. `gpt-6-luna`) no longer makes the `mf_plan_subagent` child exit with `Model "…" is ambiguous across providers` when several authenticated providers offer that id. Earlier pi picked the first in catalog order. The tool now qualifies a bare id as `provider/id` before spawning: it prefers a provider with working credentials, then catalog order. Qualified refs and ids the registry does not know are passed through unchanged.
+- On pi 1.2.0 and later, `before_agent_start` also fires for runs another extension starts with `pi.sendMessage(…, { triggerTurn: true })`. Those runs no longer receive plan-mode instructions or consume the one-shot plan-exit reminder meant for the user's next prompt. Hosts that do not report the run's message type are treated as user runs, as before.
+
 ## [0.4.4]
 
 ### Added
