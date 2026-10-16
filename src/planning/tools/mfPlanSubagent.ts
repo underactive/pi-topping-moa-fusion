@@ -8,7 +8,7 @@ import * as path from "node:path";
 import { installShippedAgents, shippedAgentsDir, withAuthoritativeMoaAgents } from "../../agents/authoritative.ts";
 import { loadMoaConfig } from "../../config/settings.ts";
 import { discoverAgents, parseAgentFile } from "../../agents/discovery.ts";
-import { modelExtensionOptions } from "../../moa/modelRuntime.ts";
+import { modelExtensionOptions, qualifyBareModelId } from "../../moa/modelRuntime.ts";
 import { CancelRun, type CancelRowExtras, type CancelSession } from "../../runtime/cancelRun.ts";
 import { MutationTripwire, formatMutationWarning } from "../../runtime/mutationTripwire.ts";
 import { getFinalOutput, getResultOutput, isFailedResult, truncateOutput } from "../../runtime/results.ts";
@@ -141,7 +141,16 @@ export function registerMfPlanSubagentTool(pi: ExtensionAPI, host: MfPlanSubagen
 			const planOverride = sessionModel
 				? { model: `${sessionModel.provider}/${sessionModel.id}`, thinking: host.currentThinkingLevel() }
 				: undefined;
-			const overrideFor = (agentName: string) => (agentName === "mf-plan" ? planOverride : undefined);
+			// Shipped and hand-edited frontmatter can carry a bare id, which pi >= 1.3.0
+			// rejects as ambiguous when several authenticated providers offer it. Qualify
+			// it here; thinking stays undefined so the frontmatter level still applies.
+			const frontmatterOverrideFor = (agentName: string): { model: string; thinking?: ThinkingLevel } | undefined => {
+				const model = agents.find((agent) => agent.name === agentName)?.model;
+				if (!model) return undefined;
+				const qualified = qualifyBareModelId(ctx.modelRegistry, model);
+				return qualified === model ? undefined : { model: qualified };
+			};
+			const overrideFor = (agentName: string) => (agentName === "mf-plan" && planOverride ? planOverride : frontmatterOverrideFor(agentName));
 
 			// An agent whose effective model belongs to an extension-registered
 			// provider (claude-bridge, cursor-bridge) or is an extension-registered virtual model

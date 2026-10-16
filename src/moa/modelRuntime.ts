@@ -1,4 +1,4 @@
-import { calculateCost } from "@earendil-works/pi-ai";
+import { calculateCost, type Api, type Model } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import * as fs from "node:fs";
@@ -57,6 +57,34 @@ export function modelExtensionOptions(ctx: ExtensionContext, ref: ModelRef): { l
 		if (extensionPath) return { extensionPath };
 	}
 	return modelUsesExtensionRegisteredProvider(ctx, ref) ? { loadExtensions: true } : {};
+}
+
+/** The slice of pi's `ModelRegistry` that qualifying a bare model id reads. */
+export interface BareModelRegistry {
+	getAll(): Model<Api>[];
+	getAvailable(): Model<Api>[];
+}
+
+/**
+ * Qualify a bare frontmatter model id (`claude-haiku-4-5`) as `provider/id` before it
+ * reaches a child's `--model`. Since pi 1.3.0 a bare id that several authenticated
+ * providers offer is a hard "ambiguous across providers" error, where earlier pi
+ * picked the first in catalog order. Prefers a provider with working credentials,
+ * then catalog order, which restores the earlier behavior. Values that already
+ * contain a `/`, and ids the registry does not know, are returned unchanged for
+ * the child to resolve.
+ */
+export function qualifyBareModelId(registry: BareModelRegistry, model: string): string {
+	if (model.includes("/")) return model;
+	const lower = model.toLowerCase();
+	const matches = (candidate: Model<Api>) => candidate.id.toLowerCase() === lower;
+	try {
+		const chosen = registry.getAvailable().find(matches) ?? registry.getAll().find(matches);
+		return chosen ? `${chosen.provider}/${chosen.id}` : model;
+	} catch {
+		// A stale registry must not block the spawn; the child resolves the bare id.
+		return model;
+	}
 }
 
 export function resolveContextWindow(ctx: ExtensionContext, ref: ModelRef): number | undefined {
