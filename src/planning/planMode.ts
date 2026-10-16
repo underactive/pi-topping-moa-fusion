@@ -5,6 +5,7 @@ import type {
 	AgentBeforeSettleEvent,
 	AgentSettledEvent,
 	AgentStartEvent,
+	BeforeAgentStartEvent,
 	ExtensionAPI,
 	ExtensionContext,
 	MessageEndEvent,
@@ -739,7 +740,15 @@ export function createPlanModeController(pi: ExtensionAPI) {
 				return !isPlanModeInstructionText(msg.content);
 			}) };
 		},
-		onBeforeAgentStart: async () => {
+		onBeforeAgentStart: async (event?: Partial<Pick<BeforeAgentStartEvent, "messageType">>) => {
+			// pi >= 1.2 also fires this for runs another extension starts with
+			// sendMessage(..., { triggerTurn: true }). Those must neither receive plan
+			// instructions nor consume the one-shot exit reminder meant for the user's
+			// next prompt. Older hosts omit messageType and only fire for user runs.
+			if (event?.messageType === "custom") {
+				if (!planModeEnabled) deactivatePlanOnlyTools();
+				return;
+			}
 			if (needsExitReminder) {
 				needsExitReminder = false;
 				// The reminder turn is also the first normal-mode turn: repair a
