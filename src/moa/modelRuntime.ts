@@ -21,7 +21,7 @@ import { modelRefLabel, type ModelRef, type ThinkingLevel } from "../shared/mode
  */
 export function modelUsesExtensionRegisteredProvider(ctx: ExtensionContext, ref: ModelRef): boolean {
 	if (ctx.modelRegistry.getRegisteredProviderIds().includes(ref.provider)) return true;
-	// Only an extension can register a virtual (api === "pi-virtual") model, so one mandates loadExtensions in the child.
+	// Only an extension can register a virtual model, so one mandates loadExtensions in the child.
 	return ctx.modelRegistry.find(ref.provider, ref.id)?.api === PI_VIRTUAL_MODEL_API;
 }
 
