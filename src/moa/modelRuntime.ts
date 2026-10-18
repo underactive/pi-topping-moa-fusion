@@ -1,19 +1,13 @@
 import { calculateCost, type Api, type Model } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { PI_VIRTUAL_MODEL_API } from "@underactive/pi-topping-primitives/contracts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
 import { loadMoaConfig, saveMoaConfig } from "../config/settings.ts";
 import type { UsageStats } from "../runtime/results.ts";
 import { modelRefLabel, type ModelRef, type ThinkingLevel } from "../shared/modelRefs.ts";
-
-/**
- * pi's internal `api` id for extension-registered virtual models (the autorouter's
- * `litellm-auto/*`). pi does not export the constant, so mirror the value the
- * autorouter extension pins in its own catalog.ts.
- */
-const VIRTUAL_MODEL_API = "pi-virtual";
 
 /**
  * Whether routing this model in a child subprocess requires loading the extension that
@@ -28,7 +22,7 @@ const VIRTUAL_MODEL_API = "pi-virtual";
 export function modelUsesExtensionRegisteredProvider(ctx: ExtensionContext, ref: ModelRef): boolean {
 	if (ctx.modelRegistry.getRegisteredProviderIds().includes(ref.provider)) return true;
 	// Only an extension can register a virtual (api === "pi-virtual") model, so one mandates loadExtensions in the child.
-	return ctx.modelRegistry.find(ref.provider, ref.id)?.api === VIRTUAL_MODEL_API;
+	return ctx.modelRegistry.find(ref.provider, ref.id)?.api === PI_VIRTUAL_MODEL_API;
 }
 
 export function cursorBridgeExtensionPath(): string | undefined {

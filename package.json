@@ -40,7 +40,7 @@
   "scripts": {
     "check": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
-    "test": "node --test 'test/*.test.mjs'"
+    "test": "node -C compiled --experimental-transform-types --test 'test/*.test.mjs'"
   },
   "peerDependencies": {
     "@earendil-works/pi-agent-core": "*",

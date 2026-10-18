@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import path from "node:path";
+import { PI_VIRTUAL_MODEL_API } from "@underactive/pi-topping-primitives/contracts";
 
 const root = path.resolve(import.meta.dirname, "..");
 const read = (file) => readFileSync(path.join(root, file), "utf8");
@@ -35,7 +36,7 @@ assert.doesNotMatch(modelRuntime, /registeredProviders/);
 // getRegisteredProviderIds() — registerVirtualModel keeps them in a separate virtual-model
 // map — so they must be detected by pi's virtual-model api id, not a hardcoded provider
 // name, or their fan-out child dies with 'Model "routesense/auto" not found'.
-assert.match(modelRuntime, /api === VIRTUAL_MODEL_API/);
+assert.match(modelRuntime, /api === PI_VIRTUAL_MODEL_API/);
 
 // The mf_plan_subagent tool path must opt in too. moa-explore/mf-plan take
 // their model from frontmatter, which the settings overlay can point at an
