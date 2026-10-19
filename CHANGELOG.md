@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Use `PI_VIRTUAL_MODEL_API` from the shared primitives contracts for virtual-model detection.
+
 ## [0.4.5]
 
 ### Changed

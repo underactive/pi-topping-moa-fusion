@@ -1,6 +1,7 @@
 import { calculateCost, type Api, type Model } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { PI_VIRTUAL_MODEL_API } from "@underactive/pi-topping-primitives/contracts";
 import * as fs from "node:fs";
 import * as path from "node:path";
 
@@ -8,27 +9,10 @@ import { loadMoaConfig, saveMoaConfig } from "../config/settings.ts";
 import type { UsageStats } from "../runtime/results.ts";
 import { modelRefLabel, type ModelRef, type ThinkingLevel } from "../shared/modelRefs.ts";
 
-/**
- * pi's internal `api` id for extension-registered virtual models (the autorouter's
- * `litellm-auto/*`). pi does not export the constant, so mirror the value the
- * autorouter extension pins in its own catalog.ts.
- */
-const VIRTUAL_MODEL_API = "pi-virtual";
-
-/**
- * Whether routing this model in a child subprocess requires loading the extension that
- * registered its provider. True for native extension providers (claude-bridge) — surfaced by
- * getRegisteredProviderIds() — and for virtual models registered via registerVirtualModel
- * (litellm-auto/*). A virtual model's provider never reaches getRegisteredProviderIds():
- * registerVirtualModel keeps it in a separate virtual-model map, so a child spawned with a plain
- * --no-extensions cannot resolve `litellm-auto/auto` and dies with "Model not found". External
- * extensions can register virtual models too, so this keys off pi's virtual-model api id rather
- * than a hardcoded provider name.
- */
 export function modelUsesExtensionRegisteredProvider(ctx: ExtensionContext, ref: ModelRef): boolean {
 	if (ctx.modelRegistry.getRegisteredProviderIds().includes(ref.provider)) return true;
-	// Only an extension can register a virtual (api === "pi-virtual") model, so one mandates loadExtensions in the child.
-	return ctx.modelRegistry.find(ref.provider, ref.id)?.api === VIRTUAL_MODEL_API;
+	// Only an extension can register a virtual model, so one mandates loadExtensions in the child.
+	return ctx.modelRegistry.find(ref.provider, ref.id)?.api === PI_VIRTUAL_MODEL_API;
 }
 
 export function cursorBridgeExtensionPath(): string | undefined {
