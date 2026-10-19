@@ -1,73 +1,9 @@
 import assert from "node:assert/strict";
 
-const { OutputActivityTracker, PartialAssistantAssembler } = await import("../src/runtime/activityTracking.ts");
+const { PartialAssistantAssembler } = await import("../src/runtime/activityTracking.ts");
 const { StderrBeaconReader, parseUsageBeacon, reconcileContextTokens } = await import("../src/runtime/wire.ts");
 
-const assistant = (usage) => ({ role: "assistant", content: [], ...(usage ? { usage } : {}) });
 const delta = (type, text, contentIndex = 0) => ({ type, delta: text, contentIndex });
-
-// ── mid-turn output is estimated purely from streamed deltas ───────────────
-// The JSON protocol carries no cumulative snapshot on message_update, so word
-// counting is the only live signal. A regression here shows up as an activity
-// meter frozen at IDLE.
-{
-	const t = new OutputActivityTracker();
-	t.messageStart(assistant());
-	t.messageUpdate(delta("text_delta", "one two "));
-	assert.equal(t.snapshot().tokens, 2);
-	// Split words are not double counted, and thinking counts alongside text.
-	t.messageUpdate(delta("text_delta", "thr"));
-	t.messageUpdate(delta("text_delta", "ee "));
-	t.messageUpdate(delta("thinking_delta", "hmm ok "));
-	assert.equal(t.snapshot().tokens, 5);
-
-	// No usage on the final message: the estimate is what gets confirmed.
-	t.messageEnd(assistant());
-	assert.deepEqual(t.snapshot(), { tokens: 5, revision: 0 });
-
-	// A second turn accumulates on top of the first.
-	t.messageStart(assistant());
-	t.messageUpdate(delta("text_delta", "next turn"));
-	assert.equal(t.snapshot().tokens, 7);
-}
-
-// ── exact final usage correcting an estimate bumps the revision ───────────
-{
-	const t = new OutputActivityTracker();
-	t.messageStart(assistant());
-	t.messageUpdate(delta("text_delta", "a b c "));
-	t.messageEnd(assistant({ output: 400 }));
-	assert.deepEqual(t.snapshot(), { tokens: 400, revision: 1 }, "correction must be visible to rate trackers");
-
-	t.messageStart(assistant());
-	t.messageUpdate(delta("text_delta", "x y "));
-	assert.deepEqual(t.snapshot(), { tokens: 402, revision: 1 });
-	t.messageEnd(assistant({ output: 100 }));
-	assert.deepEqual(t.snapshot(), { tokens: 500, revision: 2 });
-}
-
-// ── a final usage matching the estimate must not reset the meter ──────────
-{
-	const t = new OutputActivityTracker();
-	t.messageStart(assistant());
-	t.messageUpdate(delta("text_delta", "a b c "));
-	t.messageEnd(assistant({ output: 3 }));
-	assert.deepEqual(t.snapshot(), { tokens: 3, revision: 0 });
-}
-
-// ── non-assistant traffic is ignored, and turn state is scoped ─────────────
-{
-	const t = new OutputActivityTracker();
-	t.messageStart({ role: "user", content: [] });
-	t.messageUpdate(delta("text_delta", "a b "));
-	assert.equal(t.snapshot().tokens, 2);
-	// A tool result ending must not confirm or clear the in-flight estimate.
-	t.messageEnd({ role: "toolResult", content: [] });
-	assert.equal(t.snapshot().tokens, 2);
-	// Non-delta events (tool call streaming) don't count toward output.
-	t.messageUpdate(delta("toolcall_delta", "{\"a\": 1}"));
-	assert.equal(t.snapshot().tokens, 2);
-}
 
 // ── partial assistant messages are reassembled from deltas ────────────────
 {

@@ -10,10 +10,12 @@ import * as os from "node:os";
 import * as path from "node:path";
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
+import { OutputTokenAccount } from "@underactive/pi-topping-primitives/activity";
+import { formatToolActivity } from "@underactive/pi-topping-primitives/activity-tui";
 import type { AgentConfig } from "../agents/discovery.ts";
 import { normalizeMaxConcurrentAgents } from "../config/settings.ts";
 import type { ThinkingLevel } from "../shared/modelRefs.ts";
-import { OutputActivityTracker, PartialAssistantAssembler, formatToolActivity } from "./activityTracking.ts";
+import { PartialAssistantAssembler } from "./activityTracking.ts";
 import { piSupportsNoMcp, type PiInvocation } from "./piCapabilities.ts";
 import { escalateKill, mapWithConcurrencyLimit, trackedProcesses } from "./processPool.ts";
 import { getFinalOutput, type SingleResult } from "./results.ts";
@@ -201,7 +203,7 @@ export async function runSingleAgent(
 		return currentResult;
 	}
 
-	const outputActivity = new OutputActivityTracker();
+	const outputActivity = new OutputTokenAccount();
 	const partialMessage = new PartialAssistantAssembler();
 
 	const emitUpdate = () => {

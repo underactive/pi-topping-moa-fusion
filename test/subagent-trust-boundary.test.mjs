@@ -80,7 +80,7 @@ if (taskArg?.includes("child-signal-term")) {
 	setInterval(() => {}, 1000);
 } else {
 	const { cleanupTrackedProcesses } = await import("../src/runtime/processPool.ts");
-	const { OutputActivityTracker } = await import("../src/runtime/activityTracking.ts");
+	const { OutputTokenAccount } = await import("@underactive/pi-topping-primitives/activity");
 	const { parseSessionEvent } = await import("../src/runtime/wire.ts");
 	const { runSingleAgent } = await import("../src/runtime/runner.ts");
 
@@ -161,7 +161,7 @@ if (taskArg?.includes("child-signal-term")) {
 	assert.ok(progress.some((sample) => sample.partialText === "hello world"), "bad usage must not discard its text delta");
 	assert.equal(systemAndUsageResult.usage.contextTokens, 9, "message_end usage must become authoritative");
 
-	const activity = new OutputActivityTracker();
+	const activity = new OutputTokenAccount();
 	activity.messageEnd({ role: "assistant", content: [], usage: { output: -10 } });
 	assert.deepEqual(activity.snapshot(), { tokens: 0, revision: 0 });
 

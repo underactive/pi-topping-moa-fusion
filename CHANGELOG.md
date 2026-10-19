@@ -8,6 +8,13 @@
 - MoA settings now go through the shared `@underactive/pi-topping-primitives` 0.2.0 settings store. Every read-modify-write (debate, opinion, implementer, planning, roster changes and the setup overlay) is a locked update, which closes the lost-update race between concurrent sessions. The file keeps its path and tab format; writes are atomic, and the file is created 0600 (and its directory 0700 when new).
 - A settings file that is not valid JSON is no longer silently overwritten: it reads as defaults without console output, and saves are refused with `Could not save MoA settings: …` until the file is fixed or removed.
 - A failed settings save now shows that warning and the run continues; only the setup overlay still aborts, returning without reporting success.
+- The vendored activity meter, shimmer, tool-activity labels and output-token tracker now come from `@underactive/pi-topping-primitives` 0.3.0 (`./activity` and `./activity-tui`).
+- The MoA progress table's activity meters now saturate at an inclusive 80 tokens/s instead of a strict 40 (the shared `rateToLevel` default).
+- The shimmer now matches a colour carried inside a compound SGR.
+
+### Fixed
+
+- Tool-activity labels are cleaned (terminal sequences and stray control characters removed) before they are truncated, so an escape sequence is never cut in half.
 
 ## [0.4.5]
 

@@ -11,9 +11,9 @@
 import type { ExtensionContext, Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { isKeyRelease, Key, matchesKey, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
 import { setTimeout as sleep } from "node:timers/promises";
+import { shimmerString, type AnsiTheme } from "@underactive/pi-topping-primitives/activity-tui";
 import { formatElapsed } from "./agentStatus.ts";
 import { BRAILLE_SPINNER_FRAMES, ROUNDED_SINGLE_BOX, UI_TICK_MS, createFrame } from "./chrome.ts";
-import { shimmerString, type ShimmerTheme } from "./shimmer.ts";
 
 const OVERLAY_MARGIN = 1;
 /** Grace before mounting: work that settles inside this never flashes a card. */
@@ -246,7 +246,7 @@ class WorkingOverlayComponent implements Component {
 
 		const spin = th.fg("accent", BRAILLE_SPINNER_FRAMES[this.spinFrame % BRAILLE_SPINNER_FRAMES.length]!);
 		const detailText = th.getFgAnsi
-			? shimmerString(this.options.detail, Date.now() - this.startedAt, th as ShimmerTheme, "ltr", "normal")
+			? shimmerString(this.options.detail, Date.now() - this.startedAt, th as AnsiTheme, "ltr", "normal")
 			: th.fg("dim", this.options.detail);
 		const detailRow = frame.row(`${spin} ${detailText}`);
 

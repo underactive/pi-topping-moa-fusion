@@ -78,7 +78,4 @@ export function formatCost(costUsd: number | undefined): string {
 }
 
 /** Elapsed time as `M:SS`. Minutes keep counting past 60 rather than rolling into an hours field. */
-export function formatElapsed(ms: number): string {
-	const totalSeconds = Math.max(0, Math.floor(ms / 1000));
-	return `${Math.floor(totalSeconds / 60)}:${String(totalSeconds % 60).padStart(2, "0")}`;
-}
+export { formatElapsedClock as formatElapsed } from "@underactive/pi-topping-primitives/activity";

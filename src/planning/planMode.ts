@@ -15,6 +15,8 @@ import type {
 	ThemeColor,
 	ToolExecutionStartEvent,
 } from "@earendil-works/pi-coding-agent";
+import { OutputTokenAccount } from "@underactive/pi-topping-primitives/activity";
+import { formatToolActivity } from "@underactive/pi-topping-primitives/activity-tui";
 
 import { installShippedAgents } from "../agents/authoritative.ts";
 import { summarizePlanPromptName } from "../config/planName.ts";
@@ -29,7 +31,7 @@ import { runImplementationVerification } from "../moa/verification.ts";
 import { applyImplementingSelection, resolveContextWindow, resolveModelCost } from "../moa/modelRuntime.ts";
 import { validateMfPlanInfo, type MfPlanInfo } from "../moa/planInfo.ts";
 import type { MoaRunHost } from "../moa/runContext.ts";
-import { formatToolActivity, OutputActivityTracker, PartialAssistantAssembler } from "../runtime/activityTracking.ts";
+import { PartialAssistantAssembler } from "../runtime/activityTracking.ts";
 import type { CancelSession } from "../runtime/cancelRun.ts";
 import { cleanupTrackedProcesses } from "../runtime/processPool.ts";
 import type { UsageStats } from "../runtime/results.ts";
@@ -141,7 +143,7 @@ export function createPlanModeController(pi: ExtensionAPI) {
 	// synthesis and review still own the table.
 	let runningProgressWidget: MoaProgressWidget | undefined;
 	// In-session implementer telemetry, reset each time implementation starts.
-	let implementationOutputTracker: OutputActivityTracker | undefined;
+	let implementationOutputTracker: OutputTokenAccount | undefined;
 	let implementationMessages: Message[] = [];
 	const implementationPartial = new PartialAssistantAssembler();
 	let implementationUsage: UsageStats | undefined;
@@ -470,7 +472,7 @@ export function createPlanModeController(pi: ExtensionAPI) {
 		markImplementationPending: (ctx) => {
 			footerError = undefined;
 			implementationPending = true;
-			implementationOutputTracker = new OutputActivityTracker();
+			implementationOutputTracker = new OutputTokenAccount();
 			resetImplementationCounters();
 			// Reconstruct the table for a resumed run that never adopted one (e.g.
 			// /mf-plan-implement after a restart). In-run paths already hold the

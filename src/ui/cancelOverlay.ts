@@ -15,6 +15,7 @@
 
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Key, matchesKey, type Component, type TUI } from "@earendil-works/pi-tui";
+import { highlightActivity } from "@underactive/pi-topping-primitives/activity-tui";
 import type { CancelSession } from "../runtime/cancelRun.ts";
 import { LOOP_THRESHOLD, usageBar } from "./agentStatus.ts";
 import {
@@ -24,7 +25,6 @@ import {
 	UI_TICK_MS,
 	createFrame,
 } from "./chrome.ts";
-import { highlightActivity } from "./toolActivity.ts";
 
 const OVERLAY_MARGIN = 1;
 

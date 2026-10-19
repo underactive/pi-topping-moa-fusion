@@ -14,8 +14,6 @@ if (!process.execArgv.includes("--experimental-transform-types")) {
 	process.exit(0);
 }
 
-const { visibleWidth } = await import("@earendil-works/pi-tui");
-const { highlightActivity } = await import("../src/ui/toolActivity.ts");
 const { showCancelOverlay } = await import("../src/ui/cancelOverlay.ts");
 const { LOOP_THRESHOLD } = await import("../src/ui/agentStatus.ts");
 
@@ -34,45 +32,6 @@ const THEME = {
 };
 const TOOL_TITLE = (tool) => new RegExp(`\\x1b\\[105m\\x1b\\[1m${escapeRegExp(tool)}\\x1b\\[22m\\x1b\\[0m`);
 const ACCENT = (detail) => new RegExp(`\\x1b\\[103m${escapeRegExp(detail)}\\x1b\\[0m`);
-
-// ── highlightActivity: tool name gets bold toolTitle, argument gets accent ─
-{
-	const cases = [
-		{ label: "single space", activity: "read src/app.ts", tool: "read", detail: "src/app.ts" },
-		{ label: "repeated space", activity: 'grep  "handleRequest"', tool: "grep", detail: '"handleRequest"' },
-		{ label: "path containing spaces", activity: "read /Users/me/My Documents/notes.txt", tool: "read", detail: "/Users/me/My Documents/notes.txt" },
-		{ label: "regex punctuation and backslashes", activity: "grep  (foo|bar)\\d+\\.ts$", tool: "grep", detail: "(foo|bar)\\d+\\.ts$" },
-		{ label: "custom tool name", activity: "mf_plan_subagent  explore the auth flow", tool: "mf_plan_subagent", detail: "explore the auth flow" },
-		{ label: "leading whitespace", activity: "  read src/app.ts", tool: "read", detail: "src/app.ts" },
-	];
-	for (const { label, activity, tool, detail } of cases) {
-		const out = highlightActivity(THEME, activity);
-		assert.equal(strip(out), activity, `${label}: stripped output preserves the original activity exactly`);
-		assert.equal(visibleWidth(out), visibleWidth(activity), `${label}: visible width is unchanged`);
-		assert.match(out, TOOL_TITLE(tool), `${label}: the tool name is bold and toolTitle-colored`);
-		assert.match(out, ACCENT(detail), `${label}: the argument is accent-colored`);
-	}
-}
-
-// ── highlightActivity: leading whitespace is preserved ahead of the styled tool token ─
-{
-	const out = highlightActivity(THEME, "  read src/app.ts");
-	assert.equal(strip(out), "  read src/app.ts", "leading whitespace survives unchanged");
-	assert.ok(out.startsWith(`  ${THEME.fg("toolTitle", THEME.bold("read"))}`), "the tool token is still identified and styled after leading whitespace");
-}
-
-// ── highlightActivity: a tool-name-only label carries no accent segment ───
-{
-	const out = highlightActivity(THEME, "read");
-	assert.equal(strip(out), "read");
-	assert.match(out, new RegExp(`^\\x1b\\[105m\\x1b\\[1mread\\x1b\\[22m\\x1b\\[0m$`), "a bare tool name is fully styled with nothing left over");
-}
-
-// ── highlightActivity: empty and whitespace-only input pass through safely ─
-{
-	assert.equal(highlightActivity(THEME, ""), "", "empty input renders as empty output");
-	assert.equal(highlightActivity(THEME, "   "), "   ", "whitespace-only input passes through unstyled and unchanged");
-}
 
 // ── cancellation popup: agent activity rows use the same segment colors ───
 {

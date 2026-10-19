@@ -1,5 +1,5 @@
 import type { Message } from "@earendil-works/pi-ai";
-import type { OutputActivity } from "./activityTracking.ts";
+import type { OutputTokenSnapshot } from "@underactive/pi-topping-primitives/activity";
 
 export interface UsageStats {
 	input: number;
@@ -41,7 +41,7 @@ export interface SingleResult {
 	 * Distinct from `usage.output`, which only advances at turn boundaries and
 	 * stays at 0 for providers that never report usage.
 	 */
-	outputActivity?: OutputActivity;
+	outputActivity?: OutputTokenSnapshot;
 	/**
 	 * True when this agent was aborted (per-agent/user cancellation) and the
 	 * caller opted into `resolveOnAbort`. Cancelled results still count as

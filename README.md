@@ -367,7 +367,6 @@ In non-interactive modes (`pi -p`, `--mode json`), `exit_plan_mode` is rejected 
 index.ts                     # Package entry point (re-exports src/index.ts)
 src/
 ├── index.ts                 # Thin composition entry
-├── activityMeter.ts         # Dependency-free output-rate meter
 ├── shared/
 │   ├── modelRefs.ts         # Model refs, thinking levels, display labels
 │   ├── controlChars.ts      # Control-character stripping for argv and display
@@ -457,8 +456,6 @@ src/
     ├── observeOverlay.ts
     ├── cancelOverlay.ts
     ├── promptEditor.ts         # File-path/@name completion editor
-    ├── shimmer.ts
-    ├── toolActivity.ts
     ├── verificationFindingsOverlay.ts
     └── workingOverlay.ts      # Blocking-work overlay (plan/opinion/debate naming)
 

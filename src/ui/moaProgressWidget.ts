@@ -31,13 +31,19 @@
 import type { Message } from "@earendil-works/pi-ai";
 import type { ExtensionContext, ThemeColor } from "@earendil-works/pi-coding-agent";
 import { visibleWidth, wrapTextWithAnsi, type Component, type TUI } from "@earendil-works/pi-tui";
-import { ACTIVITY_METER_WIDTH, ActivityMeter, rateToLevel, TokRateTracker } from "../activityMeter.ts";
+import { ACTIVITY_METER_WIDTH, ActivityMeter, rateToLevel, TokRateTracker } from "@underactive/pi-topping-primitives/activity";
+import {
+	type AnsiTheme,
+	highlightActivity,
+	renderIdleMeter,
+	renderMeter,
+	shimmerString,
+	thinkingLevelThemeColor,
+} from "@underactive/pi-topping-primitives/activity-tui";
 import { modelRefLabel, shortModelName, type ModelRef, type ThinkingLevel } from "../shared/modelRefs.ts";
 import { contextPercent, CTX_COL_WIDTH, formatCost, formatElapsed, formatTokens } from "./agentStatus.ts";
 import { formatAgentPreview } from "./agentTranscript.ts";
 import { QUADRANT_SPINNER_FRAMES, UI_TICK_MS, fitVisible, ratioViewport } from "./chrome.ts";
-import { shimmerString, type ShimmerTheme } from "./shimmer.ts";
-import { highlightActivity } from "./toolActivity.ts";
 
 const WIDGET_KEY = "mf-plan-moa-status";
 
@@ -139,28 +145,6 @@ const PREVIEW_INDENT = STATUS_COL_WIDTH + 2;
 const PREVIEW_GUTTER = "│ ";
 const PREVIEW_MIN_WIDTH = 16;
 const TRANSCRIPT_MESSAGE_LIMIT = 40;
-
-/**
- * MONITOR meter hue per selected thinking level: each row's activity meter is
- * tinted with its level's native theme color (`thinkingOff` … `thinkingMax`),
- * so the table reads the thinking effort at a glance. Rows whose level is
- * unknown fall back to `accent` (see `meterColorFor`). Exhaustive over
- * `ThinkingLevel` so a new level cannot silently render as accent.
- */
-const THINKING_METER_COLORS: Record<ThinkingLevel, ThemeColor> = {
-	off: "thinkingOff",
-	minimal: "thinkingMinimal",
-	low: "thinkingLow",
-	medium: "thinkingMedium",
-	high: "thinkingHigh",
-	xhigh: "thinkingXhigh",
-	max: "thinkingMax",
-};
-
-/** Resolve a row's meter hue, defaulting an unknown level to the neutral accent. */
-function meterColorFor(thinking: ThinkingLevel | undefined): ThemeColor {
-	return thinking ? THINKING_METER_COLORS[thinking] : "accent";
-}
 
 /** Push an activity onto a bounded history buffer (most-recent-last). */
 function pushActivity(history: string[], activity: string): void {
@@ -747,7 +731,7 @@ export class MoaProgressTableComponent implements Component {
 			const row = rows[i];
 			let entry = this.meters[i];
 			if (!entry) {
-				entry = { meter: new ActivityMeter("rtl"), tracker: new TokRateTracker(), revision: row.outputRevision };
+				entry = { meter: new ActivityMeter({ direction: "rtl" }), tracker: new TokRateTracker(), revision: row.outputRevision };
 				this.meters[i] = entry;
 			}
 			if (entry.revision !== row.outputRevision) {
@@ -762,14 +746,11 @@ export class MoaProgressTableComponent implements Component {
 
 	private renderMeter(index: number, active: boolean, thinking: ThinkingLevel | undefined): string {
 		const meter = this.meters[index]?.meter;
-		if (!meter) return this.theme.fg("dim", "⢀".repeat(ACTIVITY_METER_WIDTH));
+		if (!meter) return renderIdleMeter(this.theme);
 		// Each row's meter carries its selected thinking level's native theme hue;
 		// an unknown level falls back to accent. IDLE cells and settled traces keep
-		// their existing dimming inside colorizeCell regardless of the hue.
-		const color = meterColorFor(thinking);
-		return meter.render((level, char) =>
-			ActivityMeter.colorizeCell(level, char, this.theme, color, !active),
-		);
+		// their existing dimming inside renderMeter regardless of the hue.
+		return renderMeter(meter, this.theme, thinkingLevelThemeColor(thinking), !active);
 	}
 
 	/** How many lines the table may use, so it never crowds out the editor below it. */
@@ -798,7 +779,7 @@ export class MoaProgressTableComponent implements Component {
 		const th = this.theme;
 		if (!lit) return th.fg("dim", text);
 		return th.getFgAnsi
-			? shimmerString(text, now - this.animationStartedAt, th as ShimmerTheme, "ltr", "normal", true)
+			? shimmerString(text, now - this.animationStartedAt, th as AnsiTheme, "ltr", "normal", true)
 			: th.fg("text", text);
 	}
 
