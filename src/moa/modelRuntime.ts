@@ -5,7 +5,7 @@ import { PI_VIRTUAL_MODEL_API } from "@underactive/pi-topping-primitives/contrac
 import * as fs from "node:fs";
 import * as path from "node:path";
 
-import { loadMoaConfig, saveMoaConfig } from "../config/settings.ts";
+import { moaSaveFailureMessage, updateMoaConfig } from "../config/settings.ts";
 import type { UsageStats } from "../runtime/results.ts";
 import { modelRefLabel, type ModelRef, type ThinkingLevel } from "../shared/modelRefs.ts";
 
@@ -114,12 +114,12 @@ export async function applyImplementingSelection(
 		ctx.ui.notify(`No API key for ${modelRefLabel(selection.ref)}; keeping current model.`, "warning");
 		return;
 	}
-	const settings = loadMoaConfig();
-	saveMoaConfig({
+	const saved = updateMoaConfig((settings) => ({
 		...settings,
 		implementer: selection.ref,
 		thinkingOverrides: { ...settings.thinkingOverrides, [modelRefLabel(selection.ref)]: selection.thinking },
-	});
+	}));
+	if (!saved.ok) ctx.ui.notify(moaSaveFailureMessage(saved), "warning");
 	pi.setThinkingLevel(selection.thinking);
 	ctx.ui.notify(successNotice);
 }

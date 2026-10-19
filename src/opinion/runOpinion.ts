@@ -4,7 +4,7 @@ import { installShippedAgents, shippedAgentsDir, withAuthoritativeMoaAgents } fr
 import { discoverAgents } from "../agents/discovery.ts";
 import { summarizePlanPromptName } from "../config/planName.ts";
 import { slugifyPlanName } from "../planning/planFile.ts";
-import { loadMoaConfig, saveMoaConfig } from "../config/settings.ts";
+import { loadMoaConfig, moaSaveFailureMessage, updateMoaConfig } from "../config/settings.ts";
 import { resolveContextWindow } from "../moa/modelRuntime.ts";
 import { type CancelSession, subscribeCancelOverlayOnEsc } from "../runtime/cancelRun.ts";
 import { formatMutationWarning, MutationTripwire } from "../runtime/mutationTripwire.ts";
@@ -70,11 +70,12 @@ export async function runInteractiveOpinion(
 			if (!selection) return;
 			const { models, thinking, thinkingSelections } = selection;
 			const settings = loadMoaConfig();
-			saveMoaConfig({
-				...settings,
+			const persisted = updateMoaConfig((current) => ({
+				...current,
 				opinionModels: models,
-				thinkingOverrides: { ...settings.thinkingOverrides, ...thinkingSelections },
-			});
+				thinkingOverrides: { ...current.thinkingOverrides, ...thinkingSelections },
+			}));
+			if (!persisted.ok) ctx.ui.notify(moaSaveFailureMessage(persisted), "warning");
 
 			const slug = await withWorkingOverlay(
 				ctx,

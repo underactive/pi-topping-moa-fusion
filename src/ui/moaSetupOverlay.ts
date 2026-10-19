@@ -21,7 +21,8 @@ import {
 	MAX_VERIFICATION_REPAIRS_LIMIT,
 	MIN_CONCURRENT_AGENTS,
 	MIN_VERIFICATION_REPAIRS,
-	saveMoaConfig,
+	moaSaveFailureMessage,
+	updateMoaConfig,
 	type MoaConfig,
 } from "../config/settings.ts";
 import type { PlanRoster } from "../config/rosters.ts";
@@ -377,8 +378,8 @@ export async function showMoaSetup(
 			draft.rosters = await showRosterManager(ctx, draft.rosters, {
 				currentThinking,
 				onChange: (rosters) => {
-					const current = loadMoaConfig();
-					saveMoaConfig({ ...current, rosters });
+					const persisted = updateMoaConfig((current) => ({ ...current, rosters }));
+					if (!persisted.ok) ctx.ui.notify(moaSaveFailureMessage(persisted), "warning");
 				},
 			});
 			continue;
@@ -408,8 +409,7 @@ export async function showMoaSetup(
 	// intentionally left untouched: they remain load-bearing for resume,
 	// verifier fallback, and picker seeding, and are only written by a run's
 	// own confirmations.
-	const current = loadMoaConfig();
-	saveMoaConfig({
+	const persisted = updateMoaConfig((current) => ({
 		...current,
 		mode: "moa",
 		agentDefaultsConfigured: true,
@@ -421,6 +421,10 @@ export async function showMoaSetup(
 		cheap: finalDraft.selections[AGENT_SLOT_COUNT],
 		rosters: finalDraft.rosters,
 		thinkingOverrides: { ...current.thinkingOverrides, ...finalDraft.thinkingOverrides },
-	});
+	}));
+	if (!persisted.ok) {
+		ctx.ui.notify(moaSaveFailureMessage(persisted), "warning");
+		return false;
+	}
 	return true;
 }

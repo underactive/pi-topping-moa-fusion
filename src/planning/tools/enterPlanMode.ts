@@ -3,7 +3,7 @@ import { isKeyRelease, Key, matchesKey } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 
 import { installShippedAgents } from "../../agents/authoritative.ts";
-import { loadMoaConfig, saveMoaConfig } from "../../config/settings.ts";
+import { loadMoaConfig, moaSaveFailureMessage, updateMoaConfig } from "../../config/settings.ts";
 import { runMoaOrchestration } from "../../moa/orchestration.ts";
 import type { MfPlanInfo } from "../../moa/planInfo.ts";
 import type { MoaRunHost } from "../../moa/runContext.ts";
@@ -102,9 +102,9 @@ export async function runInteractivePlanMode(
 				pi.sendUserMessage(trimmedPrompt, TRIGGER_TURN);
 				return;
 			}
-			const settings = loadMoaConfig();
 			const { proposers, synthesizer, implementer, verifier, proposerThinking, synthesizerThinking, implementerThinking, verifierThinking, thinkingSelections } = pickerResult;
-			saveMoaConfig({ ...settings, mode: "moa", proposers, synthesizer, implementer, verifier, thinkingOverrides: { ...settings.thinkingOverrides, ...thinkingSelections } });
+			const saved = updateMoaConfig((settings) => ({ ...settings, mode: "moa", proposers, synthesizer, implementer, verifier, thinkingOverrides: { ...settings.thinkingOverrides, ...thinkingSelections } }));
+			if (!saved.ok) ctx.ui.notify(moaSaveFailureMessage(saved), "warning");
 			host.setActiveRunMoaInfo({ proposers, synthesizer });
 			const outcome = await runMoaOrchestration(host.moaRunHost, ctx, trimmedPrompt, proposers, synthesizer, proposerThinking, synthesizerThinking, session, { implementer, implementerThinking, verifier, verifierThinking });
 			if (outcome === "cancelled") { session.closeOverlay?.(); continue; }

@@ -4,7 +4,7 @@ import { installShippedAgents, shippedAgentsDir, withAuthoritativeMoaAgents } fr
 import { discoverAgents } from "../agents/discovery.ts";
 import { summarizePlanPromptName } from "../config/planName.ts";
 import { slugifyPlanName } from "../planning/planFile.ts";
-import { loadMoaConfig, saveMoaConfig } from "../config/settings.ts";
+import { loadMoaConfig, moaSaveFailureMessage, updateMoaConfig } from "../config/settings.ts";
 import type { OpinionHost } from "../opinion/runOpinion.ts";
 import { resolveContextWindow } from "../moa/modelRuntime.ts";
 import { type CancelSession, subscribeCancelOverlayOnEsc } from "../runtime/cancelRun.ts";
@@ -63,12 +63,13 @@ export async function runInteractiveDebate(
 			if (!selection) return;
 			const { models, thinking, thinkingSelections, rounds } = selection;
 			const settings = loadMoaConfig();
-			saveMoaConfig({
-				...settings,
+			const persisted = updateMoaConfig((current) => ({
+				...current,
 				debateModels: models,
 				debateRounds: rounds,
-				thinkingOverrides: { ...settings.thinkingOverrides, ...thinkingSelections },
-			});
+				thinkingOverrides: { ...current.thinkingOverrides, ...thinkingSelections },
+			}));
+			if (!persisted.ok) ctx.ui.notify(moaSaveFailureMessage(persisted), "warning");
 
 			const slug = await withWorkingOverlay(
 				ctx,

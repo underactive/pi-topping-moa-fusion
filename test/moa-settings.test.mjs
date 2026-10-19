@@ -198,6 +198,40 @@ try {
 	];
 	writeFileSync(settingsPath, `${JSON.stringify(dirty, null, "\t")}\n`, "utf8");
 	assert.deepEqual(config.loadMoaConfig().rosters.map((r) => r.name), ["team1"]);
+
+	// --- locked, atomic store (primitives ./settings) ---
+	{
+		const { statSync } = await import("node:fs");
+		// The tab format and 0600 mode survive the move to the shared store.
+		const text = readFileSync(settingsPath, "utf8");
+		assert.ok(text.startsWith('{\n\t"'), "file keeps tab indentation");
+		assert.ok(text.endsWith("}\n"));
+		assert.equal(statSync(settingsPath).mode & 0o777, 0o600);
+
+		// Two sequential updates to different fields both land.
+		assert.equal(config.updateMoaConfig((c) => ({ ...c, debateRounds: 5 })).ok, true);
+		assert.equal(config.updateMoaConfig((c) => ({ ...c, useSummaryName: false })).ok, true);
+		const merged = config.loadMoaConfig();
+		assert.equal(merged.debateRounds, 5);
+		assert.equal(merged.useSummaryName, false);
+
+		// A corrupt file reads as defaults without printing, and refuses saves untouched.
+		writeFileSync(settingsPath, "{not json", "utf8");
+		const seen = [];
+		const originalError = console.error;
+		console.error = (...args) => seen.push(args);
+		try {
+			assert.equal(config.loadMoaConfig().mode, "single");
+		} finally {
+			console.error = originalError;
+		}
+		assert.deepEqual(seen, [], "loading a corrupt file prints nothing");
+		const refused = config.updateMoaConfig((c) => ({ ...c, debateRounds: 2 }));
+		assert.equal(refused.ok, false);
+		assert.equal(refused.reason, "refused");
+		assert.match(config.moaSaveFailureMessage(refused), /^Could not save MoA settings: .* is not valid JSON/);
+		assert.equal(readFileSync(settingsPath, "utf8"), "{not json");
+	}
 } finally {
 	if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 	else process.env.PI_CODING_AGENT_DIR = previousAgentDir;

@@ -5,6 +5,9 @@
 ### Changed
 
 - Use `PI_VIRTUAL_MODEL_API` from the shared primitives contracts for virtual-model detection.
+- MoA settings now go through the shared `@underactive/pi-topping-primitives` 0.2.0 settings store. Every read-modify-write (debate, opinion, implementer, planning, roster changes and the setup overlay) is a locked update, which closes the lost-update race between concurrent sessions. The file keeps its path and tab format; writes are atomic, and the file is created 0600 (and its directory 0700 when new).
+- A settings file that is not valid JSON is no longer silently overwritten: it reads as defaults without console output, and saves are refused with `Could not save MoA settings: …` until the file is fixed or removed.
+- A failed settings save now shows that warning and the run continues; only the setup overlay still aborts, returning without reporting success.
 
 ## [0.4.5]
 

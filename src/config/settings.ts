@@ -7,9 +7,16 @@
  * causes it to be skipped.
  */
 
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import {
+	createSettingsStore,
+	sanitize,
+	type SettingsChange,
+	type SettingsWriteFailure,
+	type SettingsWriteResult,
+} from "@underactive/pi-topping-primitives/settings";
 import {
 	THINKING_LEVELS,
 	isModelRef,
@@ -111,67 +118,82 @@ export function moaSettingsPath(): string {
 	return join(getAgentDir(), "mf-plan", "settings.json");
 }
 
-function parseSettingsFile(path: string): MoaConfig {
-	try {
-		const raw = readFileSync(path, "utf-8");
-		const parsed = JSON.parse(raw) as Partial<MoaConfig>;
-		const proposers = Array.isArray(parsed.proposers)
-			? parsed.proposers.filter(isModelRef)
-			: [];
-		const opinionModels = Array.isArray(parsed.opinionModels)
-			? parsed.opinionModels.filter(isModelRef)
-			: [];
-		const debateModels = Array.isArray(parsed.debateModels)
-			? parsed.debateModels.filter(isModelRef)
-			: [];
-		const debateRounds = typeof parsed.debateRounds === "number" && Number.isFinite(parsed.debateRounds)
-			? Math.min(5, Math.max(2, Math.round(parsed.debateRounds)))
-			: 3;
-		const maxConcurrentAgents = normalizeMaxConcurrentAgents(parsed.maxConcurrentAgents);
-		const maxVerificationRepairs = normalizeMaxVerificationRepairs(parsed.maxVerificationRepairs);
-		const synthesizer = isModelRef(parsed.synthesizer) ? parsed.synthesizer : undefined;
-		const implementer = isModelRef(parsed.implementer) ? parsed.implementer : undefined;
-		const verifier = isModelRef(parsed.verifier) ? parsed.verifier : undefined;
-		const cheap = isModelRef(parsed.cheap) ? parsed.cheap : undefined;
-		const mode: MoaMode = parsed.mode === "moa" ? "moa" : "single";
+/** Field-by-field validation; a missing or non-object file reads as the defaults. */
+function sanitizeMoaConfig(raw: unknown): MoaConfig {
+	if (raw === undefined || !sanitize.isRecord(raw)) return emptyConfig();
+	const parsed = raw as Partial<MoaConfig>;
+	const proposers = Array.isArray(parsed.proposers)
+		? parsed.proposers.filter(isModelRef)
+		: [];
+	const opinionModels = Array.isArray(parsed.opinionModels)
+		? parsed.opinionModels.filter(isModelRef)
+		: [];
+	const debateModels = Array.isArray(parsed.debateModels)
+		? parsed.debateModels.filter(isModelRef)
+		: [];
+	const debateRounds = typeof parsed.debateRounds === "number" && Number.isFinite(parsed.debateRounds)
+		? Math.min(5, Math.max(2, Math.round(parsed.debateRounds)))
+		: 3;
+	const maxConcurrentAgents = normalizeMaxConcurrentAgents(parsed.maxConcurrentAgents);
+	const maxVerificationRepairs = normalizeMaxVerificationRepairs(parsed.maxVerificationRepairs);
+	const synthesizer = isModelRef(parsed.synthesizer) ? parsed.synthesizer : undefined;
+	const implementer = isModelRef(parsed.implementer) ? parsed.implementer : undefined;
+	const verifier = isModelRef(parsed.verifier) ? parsed.verifier : undefined;
+	const cheap = isModelRef(parsed.cheap) ? parsed.cheap : undefined;
+	const mode: MoaMode = parsed.mode === "moa" ? "moa" : "single";
 
-		const thinkingOverrides: Record<string, ThinkingLevel> = {};
-		if (parsed.thinkingOverrides && typeof parsed.thinkingOverrides === "object") {
-			for (const [key, value] of Object.entries(parsed.thinkingOverrides)) {
-				if (typeof value === "string" && isThinkingLevel(value)) thinkingOverrides[key] = value;
-			}
+	const thinkingOverrides: Record<string, ThinkingLevel> = {};
+	if (parsed.thinkingOverrides && typeof parsed.thinkingOverrides === "object") {
+		for (const [key, value] of Object.entries(parsed.thinkingOverrides)) {
+			if (typeof value === "string" && isThinkingLevel(value)) thinkingOverrides[key] = value;
 		}
-
-		const autoResolveConflicts = typeof parsed.autoResolveConflicts === "boolean"
-			? parsed.autoResolveConflicts
-			: false;
-
-		const useSummaryName = typeof parsed.useSummaryName === "boolean"
-			? parsed.useSummaryName
-			: true;
-
-		const minimalFanoutHeader = parsed.minimalFanoutHeader === true;
-
-		const agentDefaultsConfigured = parsed.agentDefaultsConfigured === true;
-		const rosters = parseRosters(parsed.rosters);
-
-		return { mode, proposers, opinionModels, debateModels, debateRounds, maxConcurrentAgents, maxVerificationRepairs, synthesizer, implementer, verifier, cheap, thinkingOverrides, rosters, autoResolveConflicts, useSummaryName, minimalFanoutHeader, agentDefaultsConfigured };
-	} catch (err) {
-		console.error("mf-plan: failed to parse settings, using defaults:", err);
-		return emptyConfig();
 	}
+
+	const autoResolveConflicts = typeof parsed.autoResolveConflicts === "boolean"
+		? parsed.autoResolveConflicts
+		: false;
+
+	const useSummaryName = typeof parsed.useSummaryName === "boolean"
+		? parsed.useSummaryName
+		: true;
+
+	const minimalFanoutHeader = parsed.minimalFanoutHeader === true;
+
+	const agentDefaultsConfigured = parsed.agentDefaultsConfigured === true;
+	const rosters = parseRosters(parsed.rosters);
+
+	return { mode, proposers, opinionModels, debateModels, debateRounds, maxConcurrentAgents, maxVerificationRepairs, synthesizer, implementer, verifier, cheap, thinkingOverrides, rosters, autoResolveConflicts, useSummaryName, minimalFanoutHeader, agentDefaultsConfigured };
 }
 
+const moaStore = createSettingsStore<MoaConfig>({
+	path: moaSettingsPath,
+	codec: {
+		sanitize: sanitizeMoaConfig,
+		serialize: (config) => `${JSON.stringify(config, null, "\t")}\n`,
+	},
+});
+
+/** A missing, unreadable or corrupt file reads as the defaults. Never throws, never prints. */
 export function loadMoaConfig(): MoaConfig {
-	const settingsPath = moaSettingsPath();
-	if (existsSync(settingsPath)) return parseSettingsFile(settingsPath);
-	return emptyConfig();
+	return moaStore.read();
 }
 
-export function saveMoaConfig(config: MoaConfig): void {
-	const path = moaSettingsPath();
-	mkdirSync(dirname(path), { recursive: true });
-	writeFileSync(path, `${JSON.stringify(config, null, "\t")}\n`, "utf-8");
+/** Whole-config write. Prefer `updateMoaConfig` for anything that starts from a loaded config. */
+export function saveMoaConfig(config: MoaConfig): SettingsWriteResult<MoaConfig> {
+	return moaStore.write(config);
+}
+
+/**
+ * Locked read-modify-write: `change` sees the file as it is now, so two sessions saving
+ * different fields both land. Refuses to overwrite a file that is not valid JSON.
+ */
+export function updateMoaConfig(change: SettingsChange<MoaConfig>): SettingsWriteResult<MoaConfig> {
+	return moaStore.update(change);
+}
+
+/** Notification text for a failed save. */
+export function moaSaveFailureMessage(result: SettingsWriteFailure): string {
+	return `Could not save MoA settings: ${result.message}`;
 }
 
 export function moaSettingsExist(): boolean {
