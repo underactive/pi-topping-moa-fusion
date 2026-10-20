@@ -17,6 +17,9 @@
 - The MoA progress table's activity meters now saturate at an inclusive 80 tokens/s instead of a strict 40 (the shared `rateToLevel` default).
 - The shimmer now matches a colour carried inside a compound SGR.
 - Cost formatting (`formatCost`) and the braille and quadrant spinner frames now come from `@underactive/pi-topping-primitives` 0.6.0 (`./text`, `./glyphs`); rendered output is unchanged. The progress table's joined box glyphs stay local.
+- Finding the pi to spawn, the SIGTERM-to-SIGKILL escalation, the tracked-process registry, the concurrency map, the pi version helpers and the agent `.md` loader now come from `@underactive/pi-topping-primitives` 0.8.0 (`./process`). The registry is still this extension's own (`trackedProcesses`), made by the shared `createProcessTracker()`, so `/reload` kills only what moa-fusion started. The `--no-mcp` probe and its cache stay local.
+- An agent file that is malformed (bad YAML, or a non-string `name`, `description`, `tools`, `model` or `thinking`) is now skipped, and the rest of the directory still loads; before, one bad file aborted discovery. A YAML `null` for `tools`, `model` or `thinking` now counts as absent.
+- A Debian-style `nodejs` binary is treated as a generic runtime, like `node` and `bun`, when moa-fusion looks for the pi to spawn.
 
 ### Fixed
 

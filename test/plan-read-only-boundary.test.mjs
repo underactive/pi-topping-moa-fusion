@@ -104,20 +104,18 @@ assert.match(orchestration, /const runVerifier = options\.runSingleAgent \?\? ru
 assert.match(orchestration, /runVerifier\(\s*ctx\.cwd, agents, "moa-verifier"/);
 assert.match(orchestration, /do NOT edit files, and do NOT run builds, tests, or any command/);
 
-// Cleanup captures the targets, signals them, then clears the registry. The
-// delayed callback must inspect that snapshot rather than the cleared set.
-assert.match(
-	processPool,
-	/const processes = \[\.\.\.trackedProcesses\];\s*for \(const proc of processes\) \{[\s\S]*?proc\.kill\("SIGTERM"\)[\s\S]*?\}\s*trackedProcesses\.clear\(\);[\s\S]*?setTimeout\(\(\) => \{[\s\S]*?for \(const proc of processes\)/,
-);
-assert.match(processPool, /proc\.exitCode !== null \|\| proc\.signalCode !== null/);
-assert.match(
-	processPool,
-	/setTimeout\(\(\) => \{[\s\S]*?for \(const proc of processes\) \{[\s\S]*?proc\.kill\("SIGKILL"\)/,
-);
-assert.doesNotMatch(processPool, /setTimeout\(\(\) => \{\s*for \(const proc of trackedProcesses\)/);
+// Cleanup delegates to the shared process tracker, which owns the ordering: it
+// captures the targets, signals them, clears the registry, and the delayed pass
+// inspects that snapshot rather than the cleared set. The package test
+// "cleanup SIGKILLs the snapshot after clearing" and the "killed flag" test pin
+// that body, and subagent-trust-boundary.test.mjs exercises it on real children.
+// Here we only pin that moa-fusion keeps no second registry or kill loop.
+assert.match(processPool, /from "@underactive\/pi-topping-primitives\/process"/);
+assert.match(processPool, /export const trackedProcesses = createProcessTracker\(\)/);
+assert.match(processPool, /trackedProcesses\.cleanup\(termTimeoutMs\)/);
+assert.doesNotMatch(processPool, /new Set\(/);
 assert.doesNotMatch(processPool, /if \(!proc\.killed\)/);
-assert.match(processPool, /proc\.exitCode !== null \|\| proc\.signalCode !== null/);
+assert.doesNotMatch(processPool, /proc\.kill\(/);
 
 // ── Mutation tripwire: the read-only boundary is cooperative, so the MoA ──
 // orchestration and the plan subagent tool must snapshot git state and warn

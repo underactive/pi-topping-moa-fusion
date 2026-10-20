@@ -12,6 +12,7 @@ import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import { OutputTokenAccount } from "@underactive/pi-topping-primitives/activity";
 import { formatToolActivity } from "@underactive/pi-topping-primitives/activity-tui";
+import { resolvePiInvocation } from "@underactive/pi-topping-primitives/process";
 import type { AgentConfig } from "../agents/discovery.ts";
 import { normalizeMaxConcurrentAgents } from "../config/settings.ts";
 import type { ThinkingLevel } from "../shared/modelRefs.ts";
@@ -71,22 +72,6 @@ async function writePromptToTempFile(agentName: string, prompt: string): Promise
 export function getReadOnlyAgentTools(configuredTools?: string[]): string[] {
 	if (!configuredTools) return [...READ_ONLY_AGENT_TOOLS];
 	return configuredTools.filter((tool) => READ_ONLY_AGENT_TOOL_SET.has(tool));
-}
-
-function getPiInvocation(args: string[]): PiInvocation {
-	const currentScript = process.argv[1];
-	const isBunVirtualScript = currentScript?.startsWith("/$bunfs/root/");
-	if (currentScript && !isBunVirtualScript && fs.existsSync(currentScript)) {
-		return { command: process.execPath, args: [currentScript, ...args] };
-	}
-
-	const execName = path.basename(process.execPath).toLowerCase();
-	const isGenericRuntime = /^(node|bun)(\.exe)?$/.test(execName);
-	if (!isGenericRuntime) {
-		return { command: process.execPath, args };
-	}
-
-	return { command: "pi", args };
 }
 
 export interface RunSingleAgentOptions {
@@ -232,7 +217,7 @@ export async function runSingleAgent(
 		// will run knows the flag. The default and isolated paths already pass
 		// --no-extensions, which excludes built-in MCP.
 		if (options.loadExtensions && !options.extensionPath) {
-			const probe = options.piInvocation ?? getPiInvocation([]);
+			const probe = options.piInvocation ?? resolvePiInvocation([]);
 			if (await piSupportsNoMcp(probe)) args.push("--no-mcp");
 		}
 
@@ -242,7 +227,7 @@ export async function runSingleAgent(
 		const exitCode = await new Promise<number>((resolve) => {
 			const invocation = options.piInvocation
 				? { command: options.piInvocation.command, args: [...options.piInvocation.args, ...args] }
-				: getPiInvocation(args);
+				: resolvePiInvocation(args);
 
 			const appendDiagnostics = (diagnostics: string) => {
 				currentResult.stderr = (currentResult.stderr + diagnostics).slice(-MAX_DIAGNOSTIC_CHARS);

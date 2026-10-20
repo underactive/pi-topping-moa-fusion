@@ -20,6 +20,10 @@ try {
 	write("max-thinking", "name: max-thinking\ndescription: d\nmodel: openai/gpt-5\nthinking: max");
 	write("bad-thinking", "name: bad-thinking\ndescription: d\nmodel: openai/gpt-5\nthinking: turbo");
 	write("no-thinking", "name: no-thinking\ndescription: d\nmodel: openai/gpt-5");
+	// Malformed files are skipped; they must not abort discovery of the valid ones.
+	write("broken-yaml", "name: [unclosed\ndescription: d");
+	write("tools-list", "name: tools-list\ndescription: d\ntools: [read]");
+	write("name-number", "name: 123\ndescription: d");
 
 	const byName = new Map(discoverAgents(tempRoot, "user").agents.map((agent) => [agent.name, agent]));
 
@@ -33,6 +37,8 @@ try {
 	// An unrecognized level must not reach the child process's --thinking flag.
 	assert.equal(byName.get("bad-thinking").thinking, undefined);
 	assert.equal(byName.get("no-thinking").thinking, undefined);
+
+	assert.deepEqual([...byName.keys()].sort(), ["bad-thinking", "max-thinking", "no-thinking", "with-thinking"]);
 } finally {
 	if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 	else process.env.PI_CODING_AGENT_DIR = previousAgentDir;

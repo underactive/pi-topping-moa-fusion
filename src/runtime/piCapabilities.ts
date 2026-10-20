@@ -2,33 +2,22 @@
  * Capability probing for the pi executable a child process will actually run.
  * The local `@earendil-works/pi-coding-agent` VERSION export describes the
  * package this extension was built against, not the host (or `pi` on PATH)
- * that `getPiInvocation()` spawns, so flag support is probed on the executable.
+ * that `resolvePiInvocation()` spawns, so flag support is probed on the executable.
  */
 
 import { execFile } from "node:child_process";
+import {
+	type PiInvocation,
+	parsePiVersion,
+	versionAtLeast,
+} from "@underactive/pi-topping-primitives/process";
 
-export interface PiInvocation {
-	command: string;
-	args: string[];
-}
+export { parsePiVersion, versionAtLeast };
+export type { PiInvocation };
 
 /** `--no-mcp` first ships in pi 1.0.4; 1.0.3 rejects it as an unknown option. */
 const NO_MCP_MIN_VERSION = [1, 0, 4] as const;
 const VERSION_PROBE_TIMEOUT_MS = 10_000;
-
-export function parsePiVersion(output: string): [number, number, number] | undefined {
-	const match = /(\d+)\.(\d+)\.(\d+)/.exec(output);
-	if (!match) return undefined;
-	return [Number(match[1]), Number(match[2]), Number(match[3])];
-}
-
-export function versionAtLeast(version: readonly number[], minimum: readonly number[]): boolean {
-	for (let i = 0; i < minimum.length; i++) {
-		const diff = (version[i] ?? 0) - minimum[i];
-		if (diff !== 0) return diff > 0;
-	}
-	return true;
-}
 
 export function versionSupportsNoMcp(output: string): boolean {
 	const version = parsePiVersion(output);
