@@ -8,7 +8,6 @@ import path from "node:path";
 // rather than importing the module.
 const root = path.resolve(import.meta.dirname, "..");
 const picker = readFileSync(path.join(root, "src/ui/moaModelPicker.ts"), "utf8");
-const catalogue = readFileSync(path.join(root, "src/config/modelCatalogue.ts"), "utf8");
 
 // getAvailableModelRefs must surface every model pi reports as available —
 // including ones registered by third-party provider-bridge extensions (e.g.
@@ -27,10 +26,5 @@ assert.ok(getAvailableModelRefsBody, "getAvailableModelRefs must still be export
 assert.match(getAvailableModelRefsBody[1], /getModelCatalogue\(ctx\.modelRegistry\)\.availableRefs\(\)/);
 assert.doesNotMatch(picker, /modelRegistry\s*\n?\s*\.get(All|Available)\(\)/);
 assert.doesNotMatch(picker, /getSupportedThinkingLevels/);
-
-// Selectability is getAvailable() and nothing else — no allowlist, and no
-// intersection with another registry view that could hide a usable model.
-assert.match(catalogue, /for \(const model of registry\.getAvailable\(\)\)/);
-assert.doesNotMatch(catalogue, /getAll\(\)/);
 
 console.log("Model picker registry-visibility tests passed.");

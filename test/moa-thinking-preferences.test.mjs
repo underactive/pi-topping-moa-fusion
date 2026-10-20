@@ -174,6 +174,26 @@ try {
 	assert.match(implementingLines.join("\n"), /filter: t/);
 	assert.match(implementingLines.join("\n"), /Select/);
 	assert.match(implementingLines.join("\n"), /Cancel/);
+
+	// A hand-picked level survives filter edits while the same model stays
+	// selected; moving to another model still applies the saved/current default.
+	const { createMoaModelPicker } = await import("../src/ui/twoPaneModelThinking.ts");
+	const alpha = { provider: "test", id: "alpha", reasoning: true };
+	const beta = { provider: "test", id: "beta", reasoning: true };
+	const pickerCtx = { modelRegistry: { getAvailable: () => [alpha, beta] } };
+	const picker = createMoaModelPicker(tui, theme, [alpha, beta].map(({ provider, id }) => ({ provider, id })), baseConfig, "medium", pickerCtx);
+	assert.equal(picker.snapshot().thinking, "medium");
+	picker.handleInput("\t"); // → thinking pane
+	picker.handleInput(DOWN); // medium → high
+	assert.equal(picker.snapshot().thinking, "high");
+	picker.handleInput("a"); // both models match; alpha stays selected
+	assert.equal(picker.snapshot().ref?.id, "alpha");
+	assert.equal(picker.snapshot().thinking, "high", "filtering keeps the chosen level");
+	picker.handleInput("\x7f");
+	assert.equal(picker.snapshot().thinking, "high", "backspace keeps the chosen level");
+	picker.handleInput(DOWN); // model pane: alpha → beta
+	assert.equal(picker.snapshot().ref?.id, "beta");
+	assert.equal(picker.snapshot().thinking, "medium", "a different model gets its default");
 } finally {
 	process.stdout.rows = previousStdoutRows;
 	if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;

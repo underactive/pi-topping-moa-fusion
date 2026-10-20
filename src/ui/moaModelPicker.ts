@@ -26,9 +26,9 @@
  * while that slot is still empty — they never count as assignments, so
  * readiness always reflects explicit selections.
  *
- * Models and thinking levels both come from the model registry (see
- * modelCatalogue.ts), so a confirmed selection is usable by construction and
- * nothing verifies it after the picker closes. Whether a model actually answers
+ * Models and thinking levels both come from the shared registry catalogue,
+ * so a confirmed selection is usable by construction and nothing verifies
+ * it after the picker closes. Whether a model actually answers
  * is decided when it runs.
  */
 
@@ -43,10 +43,9 @@ import {
 	wrapWords,
 } from "./chrome.ts";
 import { PLAN_OVERLAY_OPTIONS } from "./menu.ts";
-import { TwoPaneModelThinking } from "./twoPaneModelThinking.ts";
-import { smartTruncateModelLabel } from "./modelLabel.ts";
+import { createMoaModelPicker, type TwoPaneModelThinking } from "./twoPaneModelThinking.ts";
+import { getModelCatalogue, smartTruncateModelLabel } from "@underactive/pi-topping-primitives/models";
 import { proposerDiversityWarning } from "../moa/panelDependence.ts";
-import { getModelCatalogue } from "../config/modelCatalogue.ts";
 import {
 	loadMoaConfig,
 	moaSettingsExist,
@@ -171,7 +170,7 @@ class MoaModelPickerComponent implements Component {
 				].filter((slot) => this.availableLabels.has(modelRefLabel(slot.ref))).length,
 			}))
 			.sort((a, b) => a.roster.name.localeCompare(b.roster.name));
-		this.twoPane = new TwoPaneModelThinking(tui, theme, availableRefs, config, currentThinking, ctx);
+		this.twoPane = createMoaModelPicker(tui, theme, availableRefs, config, currentThinking, ctx);
 	}
 
 	/** The committed model/thinking pair for a slot picker screen, if assigned. */
@@ -811,7 +810,7 @@ class ImplementingModelPickerComponent implements Component {
 		private readonly title: string,
 		private readonly done: (result: { ref: ModelRef; thinking: ThinkingLevel } | undefined) => void,
 	) {
-		this.twoPane = new TwoPaneModelThinking(tui, theme, availableRefs, config, currentThinking, ctx);
+		this.twoPane = createMoaModelPicker(tui, theme, availableRefs, config, currentThinking, ctx);
 		this.twoPane.reset(defaultRef, defaultThinking);
 	}
 

@@ -4,6 +4,11 @@
 
 ### Changed
 
+- Model references, registry catalogues, label truncation and the unframed model/thinking picker now use `@underactive/pi-topping-primitives` 0.5.0. MoA framing, saved/current thinking preferences and the registry's `off` fallback remain local.
+- Saved model references with an empty provider or id are now treated as unset rather than accepted as valid references.
+- Enter on Select with no matching model is now inert instead of returning to the overview; Cancel and Escape still go back.
+- Model filters now accept printable pasted text and kitty-encoded characters, including while the action buttons are focused. Backspace edits one Unicode code point and returns focus to models.
+- Picker list colours now follow the injected host theme (accent selection and muted descriptions, scroll indicators and no-match text) rather than pi's global select-list theme. Footer hints start at the body edge instead of a two-column inset and can use that extra wrapping space; action buttons keep their alignment.
 - Use `PI_VIRTUAL_MODEL_API` from the shared primitives contracts for virtual-model detection.
 - MoA settings now go through the shared `@underactive/pi-topping-primitives` 0.2.0 settings store. Every read-modify-write (debate, opinion, implementer, planning, roster changes and the setup overlay) is a locked update, which closes the lost-update race between concurrent sessions. The file keeps its path and tab format; writes are atomic, and the file is created 0600 (and its directory 0700 when new).
 - A settings file that is not valid JSON is no longer silently overwritten: it reads as defaults without console output, and saves are refused with `Could not save MoA settings: …` until the file is fixed or removed.

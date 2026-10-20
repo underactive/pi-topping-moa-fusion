@@ -10,8 +10,8 @@ import {
 	ratioViewport,
 } from "./chrome.ts";
 import { getAvailableModelRefs } from "./moaModelPicker.ts";
-import { smartTruncateModelLabel } from "./modelLabel.ts";
-import { TwoPaneModelThinking } from "./twoPaneModelThinking.ts";
+import { smartTruncateModelLabel } from "@underactive/pi-topping-primitives/models";
+import { createMoaModelPicker, type TwoPaneModelThinking } from "./twoPaneModelThinking.ts";
 
 const HINT_BASE = "type filters models • ↑↓ navigate pane • tab panes/buttons • ←→ switch/select • enter select";
 
@@ -60,7 +60,7 @@ export class DebateModelPickerComponent implements Component {
 		this.defaults = defaults;
 		this.done = done;
 		this.rounds = Math.min(MAX_DEBATE_ROUNDS, Math.max(MIN_DEBATE_ROUNDS, config.debateRounds));
-		this.twoPane = new TwoPaneModelThinking(tui, theme, availableRefs, config, currentThinking, ctx);
+		this.twoPane = createMoaModelPicker(tui, theme, availableRefs, config, currentThinking, ctx);
 	}
 
 	private assignedCount(): number {

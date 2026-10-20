@@ -30,8 +30,8 @@ import { modelRefLabel, type ModelRef, type ThinkingLevel } from "../shared/mode
 import { CONFIGURABLE_AGENTS, readAgentDefault, writeAgentDefault } from "../agents/defaults.ts";
 import { getAvailableModelRefs } from "./moaModelPicker.ts";
 import { showRosterManager } from "./rosterEditor.ts";
-import { TwoPaneModelThinking } from "./twoPaneModelThinking.ts";
-import { getModelCatalogue } from "../config/modelCatalogue.ts";
+import { createMoaModelPicker, type TwoPaneModelThinking } from "./twoPaneModelThinking.ts";
+import { getModelCatalogue } from "@underactive/pi-topping-primitives/models";
 import {
 	MenuComponent,
 	PLAN_OVERLAY_OPTIONS,
@@ -109,7 +109,7 @@ class MoaSetupComponent implements Component {
 		title: string,
 		private readonly done: (result: SetupResult) => void,
 	) {
-		this.twoPane = new TwoPaneModelThinking(tui, theme, availableRefs, config, currentThinking, ctx);
+		this.twoPane = createMoaModelPicker(tui, theme, availableRefs, config, currentThinking, ctx);
 		this.autoResolveConflicts = draft.autoResolveConflicts;
 		this.useSummaryName = draft.useSummaryName;
 		this.maxConcurrentAgents = draft.maxConcurrentAgents;

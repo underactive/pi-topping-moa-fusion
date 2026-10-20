@@ -10,6 +10,7 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import { defaultThinkingForModel as sharedDefaultThinkingForModel } from "@underactive/pi-topping-primitives/models";
 import {
 	createSettingsStore,
 	sanitize,
@@ -18,13 +19,14 @@ import {
 	type SettingsWriteResult,
 } from "@underactive/pi-topping-primitives/settings";
 import {
-	THINKING_LEVELS,
 	isModelRef,
 	isThinkingLevel,
 	type ModelRef,
 	type ThinkingLevel,
 } from "../shared/modelRefs.ts";
 import { parseRosters, type PlanRoster } from "./rosters.ts";
+
+export { thinkingOptionsForModel } from "@underactive/pi-topping-primitives/models";
 
 export type MoaMode = "single" | "moa";
 
@@ -200,26 +202,12 @@ export function moaSettingsExist(): boolean {
 	return existsSync(moaSettingsPath());
 }
 
-/**
- * The levels to offer for a model, in pi's canonical thinking-level order.
- * The registry's declared range is the whole answer — a level it does not list
- * is one the backend will refuse.
- */
-export function thinkingOptionsForModel(registryLevels: ThinkingLevel[]): ThinkingLevel[] {
-	return THINKING_LEVELS.filter((level) => registryLevels.includes(level));
-}
-
 /** Selects a model's saved level, the current level, or a sensible default in that order. */
 export function defaultThinkingForModel(
 	key: string,
 	config: MoaConfig,
 	currentLevel: ThinkingLevel,
-	registryLevels: ThinkingLevel[],
+	registryLevels: readonly ThinkingLevel[],
 ): ThinkingLevel {
-	const options = thinkingOptionsForModel(registryLevels);
-	const saved = config.thinkingOverrides[key];
-	if (saved && options.includes(saved)) return saved;
-	if (options.includes(currentLevel)) return currentLevel;
-	if (options.includes("medium")) return "medium";
-	return options[0] ?? "medium";
+	return sharedDefaultThinkingForModel(key, config.thinkingOverrides, currentLevel, registryLevels);
 }
