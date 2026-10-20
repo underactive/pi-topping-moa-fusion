@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 
 const { MoaProgressWidget, MoaProgressTableComponent, tableColumns } = await import("../src/ui/moaProgressWidget.ts");
 const { formatAgentPreview } = await import("../src/ui/agentTranscript.ts");
-const { formatCost, formatElapsed, formatTokens, usageBar, contextPercent } = await import("../src/ui/agentStatus.ts");
+const { formatElapsed, formatTokens, usageBar, contextPercent } = await import("../src/ui/agentStatus.ts");
 const { resolveModelCost } = await import("../src/moa/modelRuntime.ts");
 const { visibleWidth } = await import("@earendil-works/pi-tui");
 
@@ -109,11 +109,8 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	return { widget, state, current, seen };
 }
 
-// ── cost formatting distinguishes unknown from a zero-cost model ──────────
+// ── token counts use compact k/m suffixes ─────────────────────────────────
 {
-	assert.equal(formatCost(undefined), "—");
-	assert.equal(formatCost(0), "$0.000");
-	assert.equal(formatCost(0.1234), "$0.123");
 	assert.equal(formatTokens(999), "999");
 	assert.equal(formatTokens(10_300), "10.3k");
 	assert.equal(formatTokens(1_250_000), "1.3m");

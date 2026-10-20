@@ -71,11 +71,8 @@ export function contextPercent(contextTokens: number | undefined, contextWindow:
 	return `${(ratio * 100).toFixed(1)}%/${formatWindowLabel(contextWindow)}`.padStart(CTX_COL_WIDTH);
 }
 
-/** Format cumulative model cost in the same precision as pi's usage footer. */
-export function formatCost(costUsd: number | undefined): string {
-	if (costUsd === undefined || !Number.isFinite(costUsd)) return "—";
-	return `$${Math.max(0, costUsd).toFixed(3)}`;
-}
+/** Cumulative model cost in the same precision as pi's usage footer; `—` when unknown. Shared from the primitives package. */
+export { formatCostUsd as formatCost } from "@underactive/pi-topping-primitives/text";
 
 /** Elapsed time as `M:SS`. Minutes keep counting past 60 rather than rolling into an hours field. */
 export { formatElapsedClock as formatElapsed } from "@underactive/pi-topping-primitives/activity";
