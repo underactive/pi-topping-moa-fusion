@@ -27,6 +27,7 @@
 ### Fixed
 
 - Tool-activity labels are cleaned (terminal sequences and stray control characters removed) before they are truncated, so an escape sequence is never cut in half.
+- A subagent reply cut off at the model's output-token limit was passed on as if complete. `mf_plan_subagent` output (single and parallel) and `/mf-opinion` answers now start with `[Response was truncated: the model reached its output token limit.]`. The reply still counts as a success: children run in pi's JSON mode, which exits 0 on a truncated response.
 
 ## [0.4.5]
 

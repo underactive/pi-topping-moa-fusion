@@ -11,6 +11,7 @@ import {
 	demoteHeadings,
 	formatOpinionsMarkdown,
 } from "../src/opinion/opinionResults.ts";
+import { RESPONSE_TRUNCATED_WARNING } from "../src/runtime/results.ts";
 
 assert.equal(looksLikeOpinion("## Opinion\nUse the existing path."), true);
 assert.equal(looksLikeOpinion("# Answer\nNo."), true);
@@ -63,5 +64,15 @@ assert.match(markdown, /### Opinion\nChoose A\./, "agent headings nest beneath t
 assert.match(markdown, /_Failed: quota exhausted_/);
 assert.match(markdown, /_Cancelled by user\._/);
 assert.match(markdown, /## Opinion 2 — two\/model-b \(thinking: default\)/);
+
+// A reply cut off at the output-token limit is still an opinion, flagged as truncated;
+// a whitespace-only reply still reads as no output.
+const [truncated, blank] = collectOpinionOutcomes(models.slice(0, 2), [undefined, undefined], [
+	result({ stopReason: "length", messages: [assistant("## Opinion\nChoose")] }),
+	result({ messages: [assistant("   ")] }),
+]);
+assert.equal(truncated.status, "done");
+assert.equal(truncated.text, `${RESPONSE_TRUNCATED_WARNING}\n\n## Opinion\nChoose`);
+assert.equal(blank.text, "(no output)");
 
 console.log("Opinion contract and formatting tests passed.");

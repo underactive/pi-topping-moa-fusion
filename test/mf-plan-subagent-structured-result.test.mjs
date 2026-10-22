@@ -19,7 +19,7 @@ if (!process.execArgv.includes("--experimental-transform-types")) {
 }
 
 const { Value } = await import("typebox/value");
-const { isFailedResult } = await import("../src/runtime/results.ts");
+const { isFailedResult, RESPONSE_TRUNCATED_WARNING } = await import("../src/runtime/results.ts");
 const {
 	MF_PLAN_SUBAGENT_OUTPUT_SCHEMA,
 	buildSubagentStructuredResult,
@@ -60,6 +60,11 @@ const fixtures = {
 	cancelled: result({ cancelled: true, stopReason: "aborted", exitCode: 130, errorMessage: "Cancelled by user" }),
 	aborted: result({ stopReason: "aborted", errorMessage: "Request was aborted" }),
 };
+
+// Kept out of `fixtures`, whose size several assertions count. A `--mode json`
+// child exits 0 on a `length` stop, so this is a success whose text says it was cut off.
+const truncatedReply = result({ stopReason: "length" });
+const TRUNCATED_TEXT = `${RESPONSE_TRUNCATED_WARNING}\n\nfound the planner`;
 
 function assertSerializableAndValid(value) {
 	assert.deepEqual(JSON.parse(JSON.stringify(value)), value, "structured results must not carry undefined keys");
@@ -145,6 +150,24 @@ assert.equal(aggregate(fixtures.failedProvider, fixtures.aborted), "failed");
 	assertSerializableAndValid(structured);
 }
 
+{
+	// A `length` stop is still a completed result; its output leads with the warning.
+	assert.equal(classifySubagentResult(truncatedReply), "completed");
+	const structured = buildSubagentStructuredResult("single", [truncatedReply]);
+	const [entry] = structured.results;
+	assert.equal(structured.status, "completed");
+	assert.equal(entry.stopReason, "length");
+	assert.equal(entry.output, TRUNCATED_TEXT);
+	assertSerializableAndValid(structured);
+
+	// The 50 KB cap cuts from the end, so the leading warning survives it.
+	const [long] = buildSubagentStructuredResult("single", [
+		result({ stopReason: "length", messages: [assistant("x".repeat(60 * 1024))] }),
+	]).results;
+	assert.equal(long.truncated, true);
+	assert.ok(long.output.startsWith(`${RESPONSE_TRUNCATED_WARNING}\n\n`));
+}
+
 // The schema rejects fields it does not declare, so drift fails loudly.
 assert.equal(
 	Value.Check(MF_PLAN_SUBAGENT_OUTPUT_SCHEMA, { ...buildSubagentStructuredResult("single", [fixtures.completed]), extra: true }),
@@ -215,6 +238,15 @@ try {
 		assertSerializableAndValid(outcome.structuredContent);
 	}
 
+	// A truncated reply is a success, not an error, but its text says it was cut off.
+	{
+		const outcome = await runSingle(truncatedReply);
+		assert.equal(outcome.content[0].text, TRUNCATED_TEXT);
+		assert.notEqual(outcome.isError, true);
+		assert.equal(outcome.structuredContent.status, "completed");
+		assertSerializableAndValid(outcome.structuredContent);
+	}
+
 	// isFailedResult: the existing "Agent failed:" error, now with a structured value.
 	{
 		const outcome = await runSingle(fixtures.failedExit);
@@ -280,6 +312,25 @@ try {
 			["mf-plan", "cancelled"],
 		]);
 		assertSerializableAndValid(outcome.structuredContent);
+	}
+
+	// Parallel: a truncated reply counts as succeeded and its section carries the warning.
+	{
+		const { tool } = registerWith({
+			parallel: async (_cwd, _agents, tasks) => [
+				{ ...truncatedReply, agent: tasks[0].agent },
+				{ ...fixtures.completed, agent: tasks[1].agent },
+			],
+		});
+		const outcome = await tool.execute("call-parallel-truncated", {
+			tasks: [{ agent: "moa-explore", task: "a" }, { agent: "mf-plan", task: "b" }],
+		}, undefined, undefined, ctx);
+		const text = outcome.content[0].text;
+		assert.ok(text.startsWith("Parallel: 2/2 succeeded\n\n"));
+		assert.ok(text.includes(`### [moa-explore] completed\n\n${TRUNCATED_TEXT}`));
+		assert.ok(text.includes("### [mf-plan] completed\n\nfound the planner"));
+		assert.equal(text.split(RESPONSE_TRUNCATED_WARNING).length, 2, "only the truncated agent is flagged");
+		assert.equal(outcome.structuredContent.status, "completed");
 	}
 
 	// Precondition errors stay plain text errors without a structured value.

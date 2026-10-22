@@ -85,11 +85,21 @@ export function isFailedResult(result: { exitCode: number; stopReason?: string; 
 	);
 }
 
+/**
+ * Prefixed to a child's output when its final response stopped at the model's
+ * output-token limit. Children run in `--mode json`, where pi exits 0 on a
+ * `length` stop (only text mode exits 1), so the reply counts as a success and
+ * this is the only sign that it was cut off. It leads rather than trails the
+ * output so `truncateOutput` cannot cut it away.
+ */
+export const RESPONSE_TRUNCATED_WARNING = "[Response was truncated: the model reached its output token limit.]";
+
 export function getResultOutput(result: { exitCode: number; stopReason?: string; errorMessage?: string; stderr?: string; messages: Message[] }): string {
 	if (isFailedResult(result)) {
 		return result.errorMessage || result.stderr || getFinalOutput(result.messages) || "No agent messages were emitted.";
 	}
-	return getFinalOutput(result.messages) || "(no output)";
+	const output = getFinalOutput(result.messages) || "(no output)";
+	return result.stopReason === "length" ? `${RESPONSE_TRUNCATED_WARNING}\n\n${output}` : output;
 }
 
 /**

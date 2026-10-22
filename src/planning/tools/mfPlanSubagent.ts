@@ -11,7 +11,7 @@ import { discoverAgents, parseAgentFile } from "../../agents/discovery.ts";
 import { modelExtensionOptions, qualifyBareModelId } from "../../moa/modelRuntime.ts";
 import { CancelRun, type CancelRowExtras, type CancelSession } from "../../runtime/cancelRun.ts";
 import { MutationTripwire, formatMutationWarning } from "../../runtime/mutationTripwire.ts";
-import { getFinalOutput, getResultOutput, isFailedResult, truncateOutput } from "../../runtime/results.ts";
+import { getResultOutput, isFailedResult, truncateOutput } from "../../runtime/results.ts";
 import { runParallelAgents, runSingleAgent } from "../../runtime/runner.ts";
 import { parseRef as parseModelRefLabel, type ThinkingLevel } from "../../shared/modelRefs.ts";
 import { activityLoopCount } from "../../ui/agentStatus.ts";
@@ -328,7 +328,7 @@ export function registerMfPlanSubagentTool(pi: ExtensionAPI, host: MfPlanSubagen
 					}
 					return {
 						details: undefined,
-						content: [{ type: "text", text: getFinalOutput(result.messages) || "(no output)" }],
+						content: [{ type: "text", text: getResultOutput(result) }],
 						structuredContent,
 					};
 				} finally {

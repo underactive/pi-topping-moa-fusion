@@ -1,7 +1,7 @@
 import type { ModelRef, ThinkingLevel } from "../shared/modelRefs.ts";
 import { modelRefLabel } from "../shared/modelRefs.ts";
 import type { SingleResult } from "../runtime/results.ts";
-import { getFinalOutput, getResultOutput, isFailedResult } from "../runtime/results.ts";
+import { getResultOutput, isFailedResult } from "../runtime/results.ts";
 
 export interface OpinionOutcome {
 	ref: ModelRef;
@@ -30,7 +30,7 @@ export function collectOpinionOutcomes(
 			ref,
 			thinking: thinking[index],
 			status: "done",
-			text: getFinalOutput(result.messages).trim() || "(no output)",
+			text: getResultOutput(result).trim() || "(no output)",
 		};
 	});
 }
