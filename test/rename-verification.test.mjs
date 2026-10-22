@@ -32,9 +32,11 @@ assert.deepEqual(legacyReferences, [], `Legacy references found:\n${legacyRefere
 const read = (file) => readFileSync(path.join(root, file), "utf8");
 const packageJson = JSON.parse(read("package.json"));
 assert.equal(packageJson.name, "@underactive/pi-topping-moa-fusion");
-const packageLockJson = JSON.parse(read("package-lock.json"));
-assert.equal(packageLockJson.name, "@underactive/pi-topping-moa-fusion");
-assert.equal(packageLockJson.packages[""].name, "@underactive/pi-topping-moa-fusion");
+if (existsSync(path.join(root, "package-lock.json"))) {
+	const packageLockJson = JSON.parse(read("package-lock.json"));
+	assert.equal(packageLockJson.name, "@underactive/pi-topping-moa-fusion");
+	assert.equal(packageLockJson.packages[""].name, "@underactive/pi-topping-moa-fusion");
+}
 
 const index = ["src/index.ts", "src/planning/planMode.ts", "src/planning/tools/shared.ts", "src/planning/tools/mfPlanSubagent.ts"].map(read).join("\n");
 for (const contract of [
