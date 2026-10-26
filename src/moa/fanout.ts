@@ -3,8 +3,8 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentConfig } from "../agents/discovery.ts";
 import type { CancelSession } from "../runtime/cancelRun.ts";
 import { CancelRun } from "../runtime/cancelRun.ts";
-import { getFinalOutput, isFailedResult } from "../runtime/results.ts";
-import type { ModelParallelAgentTask } from "../runtime/runner.ts";
+import { getFinalOutput, isFailedResult, type SingleResult } from "../runtime/results.ts";
+import type { ModelParallelAgentTask, runSingleAgent } from "../runtime/runner.ts";
 import { stripControlCharacters } from "../shared/controlChars.ts";
 import { modelRefLabel, TRIGGER_TURN, type ModelRef, type ThinkingLevel } from "../shared/modelRefs.ts";
 import { activityLoopCount } from "../ui/agentStatus.ts";
@@ -12,7 +12,7 @@ import { showModelThinkingPicker } from "../ui/moaModelPicker.ts";
 import type { MoaProgressWidget } from "../ui/moaProgressWidget.ts";
 import type { ObserveSession } from "../ui/observeOverlay.ts";
 import { duplicateModelSlotCount, proposerDiversityWarning } from "./panelDependence.ts";
-import { runWidgetFanout } from "./fanoutWiring.ts";
+import { runWidgetFanout, type WidgetFanoutOptions, type WidgetFollowUp } from "./fanoutWiring.ts";
 import { buildProposerRetryTask, buildProposerTask, looksLikePlan } from "./planlessRetry.ts";
 import { modelExtensionOptions, resolveContextWindow } from "./modelRuntime.ts";
 import type { MoaRunContext, MoaRunHost, SucceededProposal } from "./runContext.ts";
@@ -33,6 +33,8 @@ export interface FanoutPhaseOptions {
 	agents: AgentConfig[];
 	warnIfMutated(phase: string): Promise<void>;
 	maxConcurrency: number;
+	/** Replaces the subprocess launcher for focused fan-out tests. */
+	runSingleAgent?: typeof runSingleAgent;
 }
 
 export async function runFanoutPhase(options: FanoutPhaseOptions): Promise<FanoutPhaseResult> {
@@ -67,8 +69,25 @@ export async function runFanoutPhase(options: FanoutPhaseOptions): Promise<Fanou
 			loopCount: activityLoopCount(status.activity, status.activityHistory),
 		};
 	};
-	const runFanout = (tasks: ModelParallelAgentTask[], indexMap: (index: number) => number, currentRun: CancelRun) =>
-		runWidgetFanout({ ctx, agents, tasks, run: currentRun, session, widget, observe, models: proposers, indexMap, maxConcurrency });
+	const runFanout = (
+		tasks: ModelParallelAgentTask[],
+		indexMap: (index: number) => number,
+		currentRun: CancelRun,
+		followUp?: WidgetFanoutOptions["followUp"],
+	) => runWidgetFanout({
+		ctx,
+		agents,
+		tasks,
+		run: currentRun,
+		session,
+		widget,
+		observe,
+		models: proposers,
+		indexMap,
+		maxConcurrency,
+		followUp,
+		runSingleAgent: options.runSingleAgent,
+	});
 
 	// The planning contract travels inside the task text — the only channel
 	// guaranteed to survive a bridge's system-prompt override. The observer keeps
@@ -85,8 +104,31 @@ export async function runFanoutPhase(options: FanoutPhaseOptions): Promise<Fanou
 			signal: run.add(label).signal,
 		};
 	});
-	const results = await runFanout(tasks, (index) => index, run);
+	// A planless retry runs in the worker slot its first attempt just freed. The
+	// wiring re-arms the settled CancelRun row synchronously before that worker starts it.
+	const retriedSlots = new Set<number>();
+	const planlessRetry = (index: number, result: SingleResult): WidgetFollowUp | undefined => {
+		if (result.cancelled || isFailedResult(result) || looksLikePlan(getFinalOutput(result.messages))) return undefined;
+		retriedSlots.add(index);
+		const ref = proposers[index];
+		const label = modelRefLabel(ref);
+		ctx.ui.notify(`MoA: retrying proposer ${index + 1} (${label}) — no plan produced.`);
+		return {
+			detail: "retrying: no plan produced",
+			task: {
+				agent: "moa-proposer",
+				task: buildProposerRetryTask(proposerTask, getFinalOutput(result.messages)),
+				model: label,
+				thinking: proposerThinking[index],
+				...modelExtensionOptions(ctx, ref),
+			},
+		};
+	};
+	const results = await runFanout(tasks, (index) => index, run, planlessRetry);
 	await warnIfMutated("MoA proposer fan-out");
+	// Early retries overlap their siblings, so the fan-out check above already spans them;
+	// this check still closes the phase after the last early retry settled.
+	if (retriedSlots.size > 0) await warnIfMutated("MoA proposer retry");
 	if (run.cancelAllRequested) {
 		widget.stopWidget();
 		ctx.ui.notify("MoA run cancelled.");
@@ -97,10 +139,10 @@ export async function runFanoutPhase(options: FanoutPhaseOptions): Promise<Fanou
 	// the run: the user who killed it decides what replaces it, mirroring the
 	// synthesizer-failure precedent. A slot dropped here stays `cancelled` in
 	// results, so it is already excluded from `succeeded` — "continue without"
-	// needs no other handling. This runs after the cancel-all check and before
-	// the planless-retry pass, so a replacement that returns no plan then gets
-	// that retry for free.
-	const cancelledSlots = results.flatMap((r, i) => r.cancelled ? [i] : []);
+	// needs no other handling. Never-cancelled slots already retried in the batch;
+	// a cancelled retry drops silently, while a planless replacement still gets
+	// its retry in the post-batch pass.
+	const cancelledSlots = results.flatMap((r, i) => r.cancelled && !retriedSlots.has(i) ? [i] : []);
 	if (cancelledSlots.length > 0 && ctx.hasUI) {
 		// Stop the stacked overlays and the sticky widget before the modal so the
 		// select/picker are not fighting them. session.run is already undefined
@@ -204,6 +246,7 @@ export async function runFanoutPhase(options: FanoutPhaseOptions): Promise<Fanou
 	const retryIndices: number[] = [];
 	for (let index = 0; index < results.length; index++) {
 		const result = results[index];
+		if (retriedSlots.has(index)) continue;
 		if (!isFailedResult(result) && !result.cancelled && !looksLikePlan(getFinalOutput(result.messages))) retryIndices.push(index);
 	}
 	if (retryIndices.length > 0) {

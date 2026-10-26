@@ -136,6 +136,20 @@ assert.match(
 );
 assert.match(
 	orchestration,
+	/buildProposerRetryTask\(proposerTask, getFinalOutput\(result\.messages\)\)/,
+	"an early retry quotes the planless result from its just-settled slot",
+);
+assert.match(orchestration, /detail: "retrying: no plan produced"/);
+assert.match(orchestration, /ctx\.ui\.notify\(`MoA: retrying proposer \$\{index \+ 1\} \(\$\{label\}\) — no plan produced\.`\)/);
+assert.match(orchestration, /const results = await runFanout\(tasks, \(index\) => index, run, planlessRetry\);/);
+assert.match(
+	orchestration,
+	/await warnIfMutated\("MoA proposer fan-out"\);\s*\/\/[\s\S]*?if \(retriedSlots\.size > 0\) await warnIfMutated\("MoA proposer retry"\);\s*if \(run\.cancelAllRequested\)/,
+	"the retry tripwire runs after the batch settles and before the cancel-all exit",
+);
+assert.match(orchestration, /if \(retriedSlots\.has\(index\)\) continue;\s*if \(!isFailedResult\(result\) && !result\.cancelled && !looksLikePlan\(getFinalOutput\(result\.messages\)\)\) retryIndices\.push\(index\);/);
+assert.match(
+	orchestration,
 	/if \(!isFailedResult\(result\)\) succeeded\.push\(\{ ref: proposers\[index\], plan: stripControlCharacters\(getFinalOutput\(result\.messages\)\), originalIndex: index \}\);/,
 	"failed slots stay out of succeeded; accepted plans are cleaned before synthesis",
 );

@@ -8,7 +8,8 @@ import { isKeyRelease, Key, matchesKey } from "@earendil-works/pi-tui";
  * round, tool-call parallel run). Each agent slot gets its own
  * AbortController; the combined signal handed to runSingleAgent also folds in
  * a run-wide "cancel all" controller and any upstream signal (e.g. pi's
- * turn-abort signal in the mf_plan_subagent tool path).
+ * turn-abort signal in the mf_plan_subagent tool path). A settled slot may be
+ * re-armed for one follow-up attempt without changing its row or index.
  *
  * Slot indices are positional and shared by construction with the arrays the
  * orchestrators build from the same source list: proposers[i] ↔ widget
@@ -65,6 +66,16 @@ export class CancelRun {
 		if (!agent) return;
 		agent.state = state;
 		this.notify();
+	}
+
+	/** Re-open a settled slot for a follow-up attempt, preserving its label and index. */
+	rearm(index: number): AbortSignal | undefined {
+		const agent = this.agents[index];
+		if (!agent || this.cancelAllRequested || agent.state === "running" || agent.state === "cancelling") return undefined;
+		agent.controller = new AbortController();
+		agent.state = "running";
+		this.notify();
+		return AbortSignal.any([agent.controller.signal, this.allController.signal]);
 	}
 
 	/** Subscribe to state changes (for live overlay re-renders). Returns an unsubscribe function. */

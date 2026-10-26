@@ -3,11 +3,18 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import type { AgentConfig } from "../agents/discovery.ts";
 import type { CancelRun, CancelSession } from "../runtime/cancelRun.ts";
 import { getResultOutput, isFailedResult, statusDetail, type SingleResult } from "../runtime/results.ts";
-import { runParallelAgentsWithModels, type ModelParallelAgentTask } from "../runtime/runner.ts";
+import { runParallelAgentsWithModels, type ModelParallelAgentTask, type runSingleAgent } from "../runtime/runner.ts";
 import type { ModelRef } from "../shared/modelRefs.ts";
 import type { MoaProgressWidget } from "../ui/moaProgressWidget.ts";
 import type { ObserveSession } from "../ui/observeOverlay.ts";
 import { resolveModelCost } from "./modelRuntime.ts";
+
+export interface WidgetFollowUp {
+	/** Follow-up task; runWidgetFanout re-arms the slot's CancelRun row and supplies its signal. */
+	task: Omit<ModelParallelAgentTask, "signal">;
+	/** Working-row status for the follow-up's whole run (onStart does not fire for it). */
+	detail: string;
+}
 
 export interface WidgetFanoutOptions {
 	ctx: ExtensionContext;
@@ -20,6 +27,8 @@ export interface WidgetFanoutOptions {
 	models: ModelRef[];
 	indexMap: (index: number) => number;
 	maxConcurrency: number;
+	followUp?: (index: number, result: SingleResult) => WidgetFollowUp | undefined;
+	runSingleAgent?: typeof runSingleAgent;
 }
 
 /**
@@ -29,6 +38,27 @@ export interface WidgetFanoutOptions {
  */
 export async function runWidgetFanout(options: WidgetFanoutOptions): Promise<SingleResult[]> {
 	const { ctx, agents, tasks, run, session, widget, observe, models, indexMap, maxConcurrency } = options;
+	const followUp = options.followUp
+		? (index: number, result: SingleResult): ModelParallelAgentTask | undefined => {
+			// A cancelled run starts nothing new.
+			if (run.cancelAllRequested) return undefined;
+			const next = options.followUp?.(index, result);
+			if (!next) return undefined;
+			// Batch index == CancelRun index because every caller registers rows in task order.
+			const signal = run.rearm(index);
+			if (!signal) return undefined;
+			const widgetIndex = indexMap(index);
+			widget.update(widgetIndex, "working", next.detail);
+			const observed = observe.agents[widgetIndex];
+			if (observed) {
+				observed.task = next.task.task;
+				observed.messages = [];
+				observed.partial = undefined;
+				observed.state = "working";
+			}
+			return { ...next.task, signal };
+		}
+		: undefined;
 	const unsubscribe = run.onChange(() => {
 		run.agents.forEach((agent, index) => {
 			if (agent.state === "cancelling") widget.update(indexMap(index), "cancelling");
@@ -83,6 +113,8 @@ export async function runWidgetFanout(options: WidgetFanoutOptions): Promise<Sin
 			},
 			{
 				maxConcurrency,
+				followUp,
+				runSingleAgent: options.runSingleAgent,
 				onStart: (index) => {
 					const widgetIndex = indexMap(index);
 					widget.update(widgetIndex, "working");

@@ -5,9 +5,9 @@ import path from "node:path";
 const root = path.resolve(import.meta.dirname, "..");
 const fanout = readFileSync(path.join(root, "src/moa/fanout.ts"), "utf8");
 
-// The recovery pass must sit after the cancel-all check and before the
-// planless-retry pass, so a replacement that returns no plan inherits the
-// existing retry for free rather than needing a parallel path.
+// Never-cancelled planless slots retry inside the first runFanout. The recovery
+// pass stays after the cancel-all check, and planless replacements inherit the
+// post-batch retry for free rather than needing a parallel path.
 const cancelAllAt = fanout.indexOf('return { status: "cancelled", observe, previousObserveSession };');
 const cancelledSlotsAt = fanout.indexOf("const cancelledSlots = results.flatMap");
 const retryIndicesAt = fanout.indexOf("const retryIndices: number[] = [];");
@@ -22,6 +22,7 @@ assert.match(
 	"the prompt offers exactly the two approved option strings",
 );
 assert.ok(!fanout.includes('"Retry"'), "no separate Retry option is offered");
+assert.match(fanout, /const cancelledSlots = results\.flatMap\(\(r, i\) => r\.cancelled && !retriedSlots\.has\(i\) \? \[i\] : \[\]\);/);
 
 // The whole pass is skipped headless, preserving today's silent behavior.
 assert.match(

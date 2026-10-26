@@ -481,6 +481,18 @@ export interface ParallelRunOptions {
 	onStart?: (index: number) => void;
 }
 
+export interface ModelParallelRunOptions extends ParallelRunOptions {
+	/**
+	 * Consulted once per slot after its first result. A returned task runs inside the same
+	 * worker slot, so it does not queue behind siblings or increase maxConcurrency. onStart
+	 * does not fire again; onEach and onProgress use the same index, and the follow-up result
+	 * replaces the slot's result. The follow-up is not itself checked, so a slot runs at most twice.
+	 */
+	followUp?: (index: number, result: SingleResult) => ModelParallelAgentTask | undefined;
+	/** Replaces the subprocess launcher. Exposed for focused orchestration tests. */
+	runSingleAgent?: typeof runSingleAgent;
+}
+
 /** Run multiple agents in parallel with concurrency limit. */
 export async function runParallelAgents(
 	defaultCwd: string,
@@ -576,15 +588,15 @@ export async function runParallelAgentsWithModels(
 	signal: AbortSignal | undefined,
 	onEach: ((index: number, result: SingleResult) => void) | undefined,
 	onProgress?: (index: number, result: SingleResult) => void,
-	options: ParallelRunOptions = {},
+	options: ModelParallelRunOptions = {},
 ): Promise<SingleResult[]> {
 	if (tasks.length > MAX_PARALLEL_TASKS) {
 		throw new Error(`Too many parallel tasks (${tasks.length}). Max is ${MAX_PARALLEL_TASKS}.`);
 	}
 
 	const maxConcurrency = normalizeMaxConcurrentAgents(options.maxConcurrency);
-
-	const results = await mapWithConcurrencyLimit(tasks, maxConcurrency, async (t, index) => {
+	const launch = options.runSingleAgent ?? runSingleAgent;
+	const runSlot = async (t: ModelParallelAgentTask, index: number): Promise<SingleResult> => {
 		const taskSignal = t.signal ?? signal;
 		if (taskSignal?.aborted) {
 			// Cancelled while queued behind the configured concurrency limit — never spawn.
@@ -592,7 +604,7 @@ export async function runParallelAgentsWithModels(
 			onEach?.(index, placeholder);
 			return placeholder;
 		}
-		const result = await runSingleAgent(
+		const result = await launch(
 			defaultCwd,
 			agents,
 			t.agent,
@@ -611,6 +623,12 @@ export async function runParallelAgentsWithModels(
 		);
 		onEach?.(index, result);
 		return result;
+	};
+
+	const results = await mapWithConcurrencyLimit(tasks, maxConcurrency, async (task, index) => {
+		const first = await runSlot(task, index);
+		const followUp = options.followUp?.(index, first);
+		return followUp ? runSlot(followUp, index) : first;
 	}, options.onStart);
 
 	return results;

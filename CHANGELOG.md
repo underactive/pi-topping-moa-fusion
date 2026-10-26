@@ -4,6 +4,7 @@
 
 ### Changed
 
+- Planless MoA proposer retries now start as soon as their slot settles, instead of waiting for the slowest proposer. They reuse the proposer's concurrency slot and cancel-overlay row; cancelling a retry still drops that slot without the replacement prompt.
 - Update `@underactive/pi-topping-primitives` from `^0.10.0` to `^0.11.0`. No imports changed; only primitives 0.11.0 glyphs were added, with no visible behavior change.
 
 ## [0.5.0]

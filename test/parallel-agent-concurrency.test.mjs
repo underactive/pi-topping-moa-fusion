@@ -139,6 +139,48 @@ if (taskArg?.includes("concurrency-probe")) {
 		assert.ok(peak3models <= 3);
 		assert.ok(peak3models >= 2);
 
+		// A follow-up runs inside its original worker; it does not consume a new
+		// onStart slot or let the queued sibling exceed the configured cap.
+		clearPeaks();
+		const followUpStarts = [];
+		const followUpCalls = [];
+		const followUpResults = await runParallelAgentsWithModels(
+			process.cwd(), agents, modelTasks(2), undefined, undefined, undefined,
+			{
+				maxConcurrency: 1,
+				onStart: (index) => followUpStarts.push(index),
+				followUp: (index) => {
+					followUpCalls.push(index);
+					return index === 0
+						? { agent: "fixture", task: "concurrency-probe follow-up", model: "test/model" }
+						: undefined;
+				},
+			},
+		);
+		assert.equal(observedPeak(), 1, "follow-ups share the configured worker cap");
+		assert.equal(peakFileCount(), 3, "one follow-up subprocess runs inside its original worker");
+		assert.deepEqual(followUpStarts, [0, 1], "onStart is called once per original slot");
+		assert.deepEqual(followUpCalls, [0, 1], "followUp is consulted once per original slot");
+		assert.equal(followUpResults[0].task, "concurrency-probe follow-up", "the follow-up replaces the slot result");
+
+		// An already-aborted follow-up takes the runner's placeholder path and
+		// never creates a subprocess.
+		clearPeaks();
+		const cancelledFollowUp = new AbortController();
+		cancelledFollowUp.abort();
+		const abortedFollowUpResults = await runParallelAgentsWithModels(
+			process.cwd(), agents, modelTasks(2), undefined, undefined, undefined,
+			{
+				maxConcurrency: 1,
+				followUp: (index) => index === 0
+					? { agent: "fixture", task: "concurrency-probe aborted follow-up", model: "test/model", signal: cancelledFollowUp.signal }
+					: undefined,
+			},
+		);
+		assert.equal(abortedFollowUpResults[0].cancelled, true);
+		assert.equal(abortedFollowUpResults[0].exitCode, 130);
+		assert.equal(peakFileCount(), 2, "an already-aborted follow-up never spawns");
+
 		// Queued cancellation: abort task 3 from onEach when task 1 settles.
 		clearPeaks();
 		const controllers = [new AbortController(), new AbortController(), new AbortController()];
