@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- Update `@underactive/pi-topping-primitives` from `^0.10.0` to `^0.11.0`. No imports changed; only primitives 0.11.0 glyphs were added, with no visible behavior change.
+
 ## [0.5.0]
 
 ### Changed

@@ -59,6 +59,6 @@
     "typescript": "^5.8.0"
   },
   "dependencies": {
-    "@underactive/pi-topping-primitives": "^0.10.0"
+    "@underactive/pi-topping-primitives": "^0.11.0"
   }
 }
