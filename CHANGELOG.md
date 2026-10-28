@@ -2,10 +2,18 @@
 
 ## [Unreleased]
 
+### Added
+
+- A **decision classifier**, configured in `/mf-plan-settings` under a new *decision classifier* section. The Jev classifier model pi serves (the one `pi-topping-routesense` routes with) rates each submitted plan request SIMPLE, MEDIUM, COMPLEX or REASONING, and the MoA Fusion Pre-flight opens with the saved roster mapped to that tier already applied, with a note row under the title saying which roster and why; every slot stays editable and clearable, and a complete suggestion lands the cursor on Start fan-out. The same classifier rates each synthesizer conflict material or detail: details take the synthesizer's recommendation, are listed under an *Auto-reconciled* heading on the review overlay's Submit tab, and are fed back to the synthesizer as accepted without user review; a round whose conflicts are all details skips the overlay with a notification. The feature is off by default. Off, no credentialed classifier, a pi without classifier models, a timeout, or any classifier error leaves the pre-flight and the conflict overlay exactly as they were.
+- Settings rows: *decision classifier* (Space toggles), *classifier model* (Enter opens the classifier picker shared with routesense: `auto` names the first Jev model with credentials; a pin reads `(unavailable)` once its credentials go), and one *simple* / *medium* / *complex* / *reasoning roster* row each (←/→ over the saved rosters, or `(none)`). The block persists as `decision` in `~/.pi/agent/mf-plan/settings.json` with `enabled`, `provider`, `model`, `timeoutMs` (default 3000), `circuitBreakerEnabled` (default on), `circuitBreakerCooldownSeconds` (default 30) and `tierRosters`; malformed fields fall back one by one, a half pin reads as `auto`, and a tier mapped to a roster that no longer exists reads as unmapped.
+- The pre-flight classification runs behind a small *Sizing the roster* card that Esc skips. A classification that outlives `timeoutMs` is a timeout, not a verdict; with the breaker on, a timeout also skips the classifier for the cooldown and then admits one probe, and non-timeout errors never open it. The pre-flight and the conflict overlay share one breaker.
+- `ConflictAnswer.kind` gains `auto` for a recommendation taken without user review.
+
 ### Changed
 
 - Planless MoA proposer retries now start as soon as their slot settles, instead of waiting for the slowest proposer. They reuse the proposer's concurrency slot and cancel-overlay row; cancelling a retry still drops that slot without the replacement prompt.
 - Update `@underactive/pi-topping-primitives` from `^0.10.0` to `^0.12.1`. 0.11.0 added glyphs this extension does not use; 0.12.0 adds `./classifier`, which the decision classifier imports for the Jev model chain, the normalized classify call, the answer readers, the circuit breaker, the persisted selection shape and the shared classifier picker; 0.12.1 fixes the primitives repo's own package-shape guard test, so CI passes for 0.12.0's export map and the published contents are unaffected.
+- `/mf-plan-settings` now also configures the decision classifier; its command description says so.
 
 ## [0.5.0]
 

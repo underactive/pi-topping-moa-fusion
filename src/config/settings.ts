@@ -10,6 +10,14 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
+import {
+	AUTO_CLASSIFIER,
+	clampCooldownSeconds,
+	clampTimeoutMs,
+	DEFAULT_CIRCUIT_BREAKER_COOLDOWN_SECONDS,
+	DEFAULT_CLASSIFIER_TIMEOUT_MS,
+	type JevClassifierConfig,
+} from "@underactive/pi-topping-primitives/classifier";
 import { defaultThinkingForModel as sharedDefaultThinkingForModel } from "@underactive/pi-topping-primitives/models";
 import {
 	createSettingsStore,
@@ -24,7 +32,8 @@ import {
 	type ModelRef,
 	type ThinkingLevel,
 } from "../shared/modelRefs.ts";
-import { parseRosters, type PlanRoster } from "./rosters.ts";
+import { TIERS, type Tier } from "../decision/tiers.ts";
+import { MAX_ROSTER_NAME_LENGTH, parseRosters, ROSTER_NAME_PATTERN, type PlanRoster } from "./rosters.ts";
 
 export { thinkingOptionsForModel } from "@underactive/pi-topping-primitives/models";
 
@@ -59,6 +68,92 @@ export function normalizeMaxConcurrentAgents(value: unknown): number {
 	return Math.min(MAX_CONCURRENT_AGENTS, Math.max(MIN_CONCURRENT_AGENTS, Math.round(value)));
 }
 
+/**
+ * The Jev decision classifier: whether it runs, which model answers, its
+ * resilience bounds, and which saved roster each tier pre-fills the pre-flight
+ * with. The selection and bounds are the shared `JevClassifierConfig` shape
+ * routesense persists, so a user can carry a pin between the two.
+ */
+export interface DecisionConfig extends JevClassifierConfig {
+	/** Whether the classifier sizes the pre-flight roster and pre-filters conflicts. Off by default. */
+	enabled: boolean;
+	/** Classifier provider, or `"auto"` for the first Jev model with credentials. */
+	provider: string;
+	/** Classifier model id, or `"auto"`. */
+	model: string;
+	/** Saved roster name the pre-flight is pre-filled with per tier; an unmapped tier leaves the pre-flight unchanged. */
+	tierRosters: Partial<Record<Tier, string>>;
+}
+
+export function defaultDecisionConfig(): DecisionConfig {
+	return {
+		enabled: false,
+		provider: AUTO_CLASSIFIER,
+		model: AUTO_CLASSIFIER,
+		timeoutMs: DEFAULT_CLASSIFIER_TIMEOUT_MS,
+		circuitBreakerEnabled: true,
+		circuitBreakerCooldownSeconds: DEFAULT_CIRCUIT_BREAKER_COOLDOWN_SECONDS,
+		tierRosters: {},
+	};
+}
+
+/**
+ * Keep only known tiers mapped to syntactically valid roster names. Whether
+ * the roster still exists is decided where the mapping is applied, so a
+ * roster deleted later never silently erases its mapping on load.
+ */
+export function parseTierRosters(value: unknown): Partial<Record<Tier, string>> {
+	const mapping: Partial<Record<Tier, string>> = {};
+	if (!sanitize.isRecord(value)) return mapping;
+	for (const tier of TIERS) {
+		const name = value[tier];
+		if (typeof name !== "string") continue;
+		const trimmed = name.trim();
+		if (trimmed.length < 1 || trimmed.length > MAX_ROSTER_NAME_LENGTH || !ROSTER_NAME_PATTERN.test(trimmed)) continue;
+		mapping[tier] = trimmed;
+	}
+	return mapping;
+}
+
+/**
+ * Field-by-field validation of the `decision` block. A missing or non-object
+ * block reads as the defaults (disabled); a half pin — one side missing or
+ * either side `"auto"` — reads as auto, matching primitives' `preferredClassifier`.
+ */
+export function sanitizeDecisionConfig(raw: unknown): DecisionConfig {
+	if (!sanitize.isRecord(raw)) return defaultDecisionConfig();
+	const provider = typeof raw.provider === "string" ? raw.provider.trim() : "";
+	const model = typeof raw.model === "string" ? raw.model.trim() : "";
+	const pinned = provider !== "" && model !== "" && provider !== AUTO_CLASSIFIER && model !== AUTO_CLASSIFIER;
+	return {
+		enabled: raw.enabled === true,
+		provider: pinned ? provider : AUTO_CLASSIFIER,
+		model: pinned ? model : AUTO_CLASSIFIER,
+		timeoutMs: clampTimeoutMs(raw.timeoutMs),
+		circuitBreakerEnabled: sanitize.booleanOr(raw.circuitBreakerEnabled, true),
+		circuitBreakerCooldownSeconds: clampCooldownSeconds(raw.circuitBreakerCooldownSeconds),
+		tierRosters: parseTierRosters(raw.tierRosters),
+	};
+}
+
+/** The classifier picker's value for a decision config: `"auto"` or the pinned `provider/model-id`. */
+export function decisionClassifierValue(config: Pick<DecisionConfig, "provider" | "model">): string {
+	if (config.provider === AUTO_CLASSIFIER || config.model === AUTO_CLASSIFIER) return AUTO_CLASSIFIER;
+	return `${config.provider}/${config.model}`;
+}
+
+/**
+ * The provider/model pair a picker value stands for. Splits on the first `/`
+ * only, because model ids themselves may contain one (`openrouter/typesafe/jev-1.13`).
+ */
+export function decisionClassifierSelection(value: string): Pick<DecisionConfig, "provider" | "model"> {
+	const slash = value.indexOf("/");
+	if (value === AUTO_CLASSIFIER || slash <= 0 || slash === value.length - 1) {
+		return { provider: AUTO_CLASSIFIER, model: AUTO_CLASSIFIER };
+	}
+	return { provider: value.slice(0, slash), model: value.slice(slash + 1) };
+}
+
 export interface MoaConfig {
 	mode: MoaMode;
 	proposers: ModelRef[];
@@ -91,6 +186,8 @@ export interface MoaConfig {
 	 * distinguish a shipped default from a deliberate choice.
 	 */
 	agentDefaultsConfigured: boolean;
+	/** The Jev decision classifier. Disabled by default, so an absent block changes nothing. */
+	decision: DecisionConfig;
 }
 
 function emptyConfig(): MoaConfig {
@@ -112,6 +209,7 @@ function emptyConfig(): MoaConfig {
 		useSummaryName: true,
 		minimalFanoutHeader: false,
 		agentDefaultsConfigured: false,
+		decision: defaultDecisionConfig(),
 	};
 }
 
@@ -163,8 +261,9 @@ function sanitizeMoaConfig(raw: unknown): MoaConfig {
 
 	const agentDefaultsConfigured = parsed.agentDefaultsConfigured === true;
 	const rosters = parseRosters(parsed.rosters);
+	const decision = sanitizeDecisionConfig(parsed.decision);
 
-	return { mode, proposers, opinionModels, debateModels, debateRounds, maxConcurrentAgents, maxVerificationRepairs, synthesizer, implementer, verifier, cheap, thinkingOverrides, rosters, autoResolveConflicts, useSummaryName, minimalFanoutHeader, agentDefaultsConfigured };
+	return { mode, proposers, opinionModels, debateModels, debateRounds, maxConcurrentAgents, maxVerificationRepairs, synthesizer, implementer, verifier, cheap, thinkingOverrides, rosters, autoResolveConflicts, useSummaryName, minimalFanoutHeader, agentDefaultsConfigured, decision };
 }
 
 const moaStore = createSettingsStore<MoaConfig>({

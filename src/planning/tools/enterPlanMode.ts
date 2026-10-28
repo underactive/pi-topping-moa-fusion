@@ -4,6 +4,7 @@ import { Type } from "typebox";
 
 import { installShippedAgents } from "../../agents/authoritative.ts";
 import { loadMoaConfig, moaSaveFailureMessage, updateMoaConfig } from "../../config/settings.ts";
+import { suggestPreflightRoster } from "../../decision/preflight.ts";
 import { runMoaOrchestration } from "../../moa/orchestration.ts";
 import type { MfPlanInfo } from "../../moa/planInfo.ts";
 import type { MoaRunHost } from "../../moa/runContext.ts";
@@ -91,7 +92,11 @@ export async function runInteractivePlanMode(
 			const trimmedPrompt = prompt.trim();
 			prefill = trimmedPrompt;
 			await host.saveSubmittedPlanPrompt(ctx, trimmedPrompt);
-			const pickerResult = await showMoaModelPicker(ctx, host.currentThinkingLevel());
+			// With the decision classifier on, rate the request and pre-fill the
+			// pre-flight with the roster mapped to its tier. Bounded by the classifier
+			// timeout and skippable with Esc; no verdict opens the pre-flight unchanged.
+			const suggestion = await suggestPreflightRoster(ctx, trimmedPrompt);
+			const pickerResult = await showMoaModelPicker(ctx, host.currentThinkingLevel(), { suggestion });
 			if (!pickerResult || pickerResult.mode === "single") {
 				host.clearActiveRunMoaInfo();
 				if (pickerResult) {

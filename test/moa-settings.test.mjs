@@ -30,6 +30,16 @@ try {
 	assert.equal(empty.verifier, undefined);
 	// A file without rosters loads an empty list.
 	assert.deepEqual(empty.rosters, []);
+	// A file without a decision block reads as the classifier being off.
+	assert.deepEqual(empty.decision, {
+		enabled: false,
+		provider: "auto",
+		model: "auto",
+		timeoutMs: 3000,
+		circuitBreakerEnabled: true,
+		circuitBreakerCooldownSeconds: 30,
+		tierRosters: {},
+	});
 
 	const proposer = { provider: "test", id: "proposer" };
 	const synthesizer = { provider: "test", id: "synthesizer" };
@@ -56,6 +66,15 @@ try {
 		maxConcurrentAgents: 4,
 		maxVerificationRepairs: 3,
 		minimalFanoutHeader: true,
+		decision: {
+			enabled: true,
+			provider: "openrouter",
+			model: "typesafe/jev-1.13",
+			timeoutMs: 2500,
+			circuitBreakerEnabled: false,
+			circuitBreakerCooldownSeconds: 45,
+			tierRosters: { SIMPLE: "cheap", REASONING: "full" },
+		},
 	};
 	config.saveMoaConfig(saved);
 	assert.equal(config.moaSettingsExist(), true);
@@ -163,6 +182,38 @@ try {
 	assert.deepEqual(config.loadMoaConfig().opinionModels, []);
 	assert.deepEqual(config.loadMoaConfig().debateModels, []);
 	assert.deepEqual(config.loadMoaConfig().rosters, []);
+
+	// ── Decision classifier block ──────────────────────────────────────────────────
+	// Malformed fields fall back one by one: a half pin reads as auto, a bad
+	// enabled flag reads as off, bounds clamp, and only syntactically valid
+	// roster names on known tiers survive.
+	const decisionFile = JSON.parse(readFileSync(settingsPath, "utf8"));
+	decisionFile.decision = {
+		enabled: "yes",
+		provider: "auto",
+		model: "typesafe/jev-1.13",
+		timeoutMs: -5,
+		circuitBreakerEnabled: "no",
+		circuitBreakerCooldownSeconds: 2.4,
+		tierRosters: { SIMPLE: "bad name", MEDIUM: " ok1 ", COMPLEX: 3, REASONING: "a".repeat(25), EXTREME: "x" },
+	};
+	writeFileSync(settingsPath, `${JSON.stringify(decisionFile, null, "\t")}\n`, "utf8");
+	assert.deepEqual(config.loadMoaConfig().decision, {
+		enabled: false,
+		provider: "auto",
+		model: "auto",
+		timeoutMs: 1,
+		circuitBreakerEnabled: true,
+		circuitBreakerCooldownSeconds: 2,
+		tierRosters: { MEDIUM: "ok1" },
+	});
+	decisionFile.decision = "jev";
+	writeFileSync(settingsPath, `${JSON.stringify(decisionFile, null, "\t")}\n`, "utf8");
+	assert.equal(config.loadMoaConfig().decision.enabled, false);
+	assert.deepEqual(config.loadMoaConfig().decision.tierRosters, {});
+	delete decisionFile.decision;
+	writeFileSync(settingsPath, `${JSON.stringify(decisionFile, null, "\t")}\n`, "utf8");
+	assert.equal(config.loadMoaConfig().decision.provider, "auto");
 
 	// ── Roster persistence ──────────────────────────────────────────────────
 	const roster = {

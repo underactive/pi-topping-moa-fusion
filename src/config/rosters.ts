@@ -97,6 +97,21 @@ export function rosterNameError(name: string, rosters: { name: string }[], curre
 	return undefined;
 }
 
+/**
+ * The roster a classifier tier is mapped to, matched by name case-insensitively
+ * the way roster names are unique. Undefined when the tier is unmapped or the
+ * roster no longer exists — the pre-flight then opens unchanged.
+ */
+export function resolveTierRoster(
+	tier: string,
+	tierRosters: Readonly<Record<string, string | undefined>>,
+	rosters: readonly PlanRoster[],
+): PlanRoster | undefined {
+	const name = tierRosters[tier]?.trim().toLowerCase();
+	if (!name) return undefined;
+	return rosters.find((roster) => roster.name.toLowerCase() === name);
+}
+
 /** Compact one-line summary of a roster's models, e.g. "P: opus, haiku · S: opus · I: opus · V: haiku". */
 export function rosterSummary(roster: PlanRoster): string {
 	const proposers = roster.proposers.map((slot) => shortModelName(slot.ref)).join(", ");

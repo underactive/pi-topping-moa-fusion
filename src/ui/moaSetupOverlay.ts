@@ -10,11 +10,28 @@
  * the frontmatter of the installed agent files; MoA fan-out roles are no
  * longer set per role here — they live in named rosters whose completed edits
  * are persisted immediately by the roster manager.
+ *
+ * The decision classifier section is staged the same way as rosters: the
+ * classifier-model row closes the overlay around the shared classifier picker
+ * (the primitives `ClassifierPickerComponent` routesense's settings use) and
+ * reopens it with the draft preserved; the tier rows map each classifier tier
+ * to one of the draft's rosters.
  */
 
-import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
+import { getSelectListTheme, type ExtensionContext, type Theme } from "@earendil-works/pi-coding-agent";
 import { type Component, type TUI } from "@earendil-works/pi-tui";
 import {
+	AUTO_CLASSIFIER,
+	availableClassifiers,
+	ClassifierPickerComponent,
+	classifierPickerOptions,
+	modelName,
+	selectJevModel,
+	type JevModel,
+} from "@underactive/pi-topping-primitives/classifier";
+import {
+	decisionClassifierSelection,
+	decisionClassifierValue,
 	defaultThinkingForModel,
 	loadMoaConfig,
 	MAX_CONCURRENT_AGENTS,
@@ -23,9 +40,12 @@ import {
 	MIN_VERIFICATION_REPAIRS,
 	moaSaveFailureMessage,
 	updateMoaConfig,
+	type DecisionConfig,
 	type MoaConfig,
 } from "../config/settings.ts";
 import type { PlanRoster } from "../config/rosters.ts";
+import { decisionRegistry } from "../decision/classify.ts";
+import { TIERS, type Tier } from "../decision/tiers.ts";
 import { modelRefLabel, type ModelRef, type ThinkingLevel } from "../shared/modelRefs.ts";
 import { CONFIGURABLE_AGENTS, readAgentDefault, writeAgentDefault } from "../agents/defaults.ts";
 import { getAvailableModelRefs } from "./moaModelPicker.ts";
@@ -44,6 +64,8 @@ import {
 import { ratioViewport, wrapWords } from "./chrome.ts";
 
 const AGENT_SLOT_COUNT = CONFIGURABLE_AGENTS.length;
+/** The tier-roster choice that leaves a tier unmapped. */
+const NO_TIER_ROSTER = "(none)";
 
 interface SetupSlot {
 	/** Row label in the overview menu. */
@@ -82,10 +104,21 @@ interface SetupDraft {
 	maxVerificationRepairs: number;
 	minimalFanoutHeader: boolean;
 	rosters: PlanRoster[];
+	decision: DecisionConfig;
 }
 
-type SetupResult = { action: "save"; draft: SetupDraft } | { action: "rosters"; draft: SetupDraft } | undefined;
+type SetupResult =
+	| { action: "save"; draft: SetupDraft }
+	| { action: "rosters"; draft: SetupDraft }
+	| { action: "classifier"; draft: SetupDraft }
+	| undefined;
 type View = "overview" | "slot";
+
+/** What the classifier-model row can show: every credentialed classifier and the one `auto` resolves to. */
+interface ClassifierCatalogue {
+	available: readonly JevModel[];
+	auto: JevModel | undefined;
+}
 
 class MoaSetupComponent implements Component {
 	private view: View = "overview";
@@ -97,6 +130,7 @@ class MoaSetupComponent implements Component {
 	private maxConcurrentAgents: number;
 	private maxVerificationRepairs: number;
 	private minimalFanoutHeader: boolean;
+	private decision: DecisionConfig;
 
 	constructor(
 		private readonly tui: TUI,
@@ -106,6 +140,7 @@ class MoaSetupComponent implements Component {
 		private readonly currentThinking: ThinkingLevel,
 		private readonly ctx: ExtensionContext,
 		private readonly draft: SetupDraft,
+		private readonly classifiers: ClassifierCatalogue,
 		title: string,
 		private readonly done: (result: SetupResult) => void,
 	) {
@@ -115,6 +150,7 @@ class MoaSetupComponent implements Component {
 		this.maxConcurrentAgents = draft.maxConcurrentAgents;
 		this.maxVerificationRepairs = draft.maxVerificationRepairs;
 		this.minimalFanoutHeader = draft.minimalFanoutHeader;
+		this.decision = { ...draft.decision, tierRosters: { ...draft.decision.tierRosters } };
 		const slotItem = (slotIndex: number): MenuItem => ({
 			id: `role-${slotIndex}`,
 			label: SLOTS[slotIndex]!.menuLabel,
@@ -170,6 +206,23 @@ class MoaSetupComponent implements Component {
 						onChange: (value: boolean) => { this.minimalFanoutHeader = value; },
 					},
 				] },
+				{ title: "decision classifier", items: [
+					{
+						id: "decision-enabled",
+						label: "decision classifier",
+						value: this.decision.enabled,
+						description: "A Jev classifier rates each plan request to pre-fill the pre-flight with the roster mapped to its tier, and sorts synthesizer conflicts into decisions for you and details that take the recommendation.",
+						onChange: (value: boolean) => { this.decision = { ...this.decision, enabled: value }; },
+					},
+					{
+						id: "decision-model",
+						label: "classifier model",
+						displayValue: this.classifierDisplayValue(),
+						description: "auto uses the first Jev model with credentials; pick one to pin it.",
+						onSelect: () => this.done({ action: "classifier", draft: this.draftOut() }),
+					},
+					...TIERS.map((tier) => this.tierRosterItem(tier)),
+				] },
 			],
 			buttons: [
 				{ id: "save", label: "Save and Close", primary: true, onSelect: () => this.saveAndClose() },
@@ -200,6 +253,47 @@ class MoaSetupComponent implements Component {
 		return `${modelRefLabel(selected)} (thinking: ${this.thinkingForSlot(slotIndex, selected)})`;
 	}
 
+	/** The classifier-model row's value: what `auto` resolves to, or the pin and whether it is still available. */
+	private classifierDisplayValue(): string {
+		const value = decisionClassifierValue(this.decision);
+		if (value === AUTO_CLASSIFIER) {
+			return this.classifiers.auto
+				? `auto (${modelName(this.classifiers.auto)})`
+				: "auto (no Jev model has credentials)";
+		}
+		return this.classifiers.available.some((model) => modelName(model) === value) ? value : `${value} (unavailable)`;
+	}
+
+	/** One ←/→ row per tier over the draft's roster names; `(none)` leaves the tier unmapped. */
+	private tierRosterItem(tier: Tier): MenuItem {
+		const names = this.draft.rosters.map((roster) => roster.name);
+		const mapped = this.decision.tierRosters[tier]?.toLowerCase();
+		const index = mapped ? names.findIndex((name) => name.toLowerCase() === mapped) : -1;
+		return {
+			id: `decision-roster-${tier}`,
+			label: `${tier.toLowerCase()} roster`,
+			values: [NO_TIER_ROSTER, ...names],
+			valueIndex: index >= 0 ? index + 1 : 0,
+			onChange: (valueIndex: number) => {
+				const tierRosters = { ...this.decision.tierRosters };
+				if (valueIndex === 0) delete tierRosters[tier];
+				else tierRosters[tier] = names[valueIndex - 1]!;
+				this.decision = { ...this.decision, tierRosters };
+			},
+		};
+	}
+
+	/** The decision block as the rows show it: a mapping to a roster that no longer exists is dropped. */
+	private decisionOut(): DecisionConfig {
+		const names = new Set(this.draft.rosters.map((roster) => roster.name.toLowerCase()));
+		const tierRosters: Partial<Record<Tier, string>> = {};
+		for (const tier of TIERS) {
+			const name = this.decision.tierRosters[tier];
+			if (name && names.has(name.toLowerCase())) tierRosters[tier] = name;
+		}
+		return { ...this.decision, tierRosters };
+	}
+
 	private draftOut(): SetupDraft {
 		return {
 			selections: [...this.draft.selections],
@@ -211,6 +305,7 @@ class MoaSetupComponent implements Component {
 			maxVerificationRepairs: this.maxVerificationRepairs,
 			minimalFanoutHeader: this.minimalFanoutHeader,
 			rosters: [...this.draft.rosters],
+			decision: this.decisionOut(),
 		};
 	}
 
@@ -332,6 +427,14 @@ export async function showMoaSetup(
 		? { provider: ctx.model.provider, id: ctx.model.id }
 		: available[0]!;
 
+	// A pi without classifier models (or a model-only registry stub) simply has
+	// no classifiers to offer; the row then reads "no Jev model has credentials".
+	const registry = decisionRegistry(ctx.modelRegistry);
+	const classifiers: ClassifierCatalogue = {
+		available: registry ? availableClassifiers(registry) : [],
+		auto: registry ? selectJevModel(registry) : undefined,
+	};
+
 	// Agent slots read their current value from the installed agent files, which
 	// stay authoritative even if someone hand-edits them.
 	const agentDefaults = CONFIGURABLE_AGENTS.map((agent) => readAgentDefault(agent.name));
@@ -345,6 +448,7 @@ export async function showMoaSetup(
 		maxVerificationRepairs: saved.maxVerificationRepairs,
 		minimalFanoutHeader: saved.minimalFanoutHeader,
 		rosters: [...saved.rosters],
+		decision: { ...saved.decision, tierRosters: { ...saved.decision.tierRosters } },
 	};
 
 	// Seed the shared thinking map so an agent's frontmatter level is preselected
@@ -359,22 +463,55 @@ export async function showMoaSetup(
 		? "MoA Fusion Settings — set up agents and rosters before planning"
 		: "MoA Fusion Settings — configure agents and rosters";
 
-	// Staged loop: the overlay closes around the roster manager and reopens with
-	// the draft preserved, so one settings visit can edit slots and rosters.
+	// The slot arrays are shared with the component and mutated in place; the
+	// scalar options travel back through the result's draft.
+	const absorbOptions = (next: SetupDraft): void => {
+		draft.autoResolveConflicts = next.autoResolveConflicts;
+		draft.useSummaryName = next.useSummaryName;
+		draft.maxConcurrentAgents = next.maxConcurrentAgents;
+		draft.maxVerificationRepairs = next.maxVerificationRepairs;
+		draft.minimalFanoutHeader = next.minimalFanoutHeader;
+		draft.decision = next.decision;
+	};
+
+	// Staged loop: the overlay closes around the roster manager or the classifier
+	// picker and reopens with the draft preserved, so one settings visit can edit
+	// slots, rosters and the classifier.
 	let result: SetupResult;
 	for (;;) {
 		result = await ctx.ui.custom<SetupResult>(
 			(tui, theme, _keybindings, done) =>
-				new MoaSetupComponent(tui, theme, available, seeded, currentThinking, ctx, draft, title, done),
+				new MoaSetupComponent(tui, theme, available, seeded, currentThinking, ctx, draft, classifiers, title, done),
 			PLAN_OVERLAY_OPTIONS,
 		);
 		if (result === undefined) return false;
+		if (result.action === "classifier") {
+			absorbOptions(result.draft);
+			const selected = decisionClassifierValue(draft.decision);
+			// The shared classifier picker, mounted here rather than through
+			// `showClassifierPicker` because that entry wants a command context and
+			// the first-run gate reaches this overlay with a plain extension context;
+			// the component and geometry are the same ones routesense's settings use.
+			const picked = await ctx.ui.custom<string | undefined>(
+				(tui, theme, keybindings, done) => new ClassifierPickerComponent(
+					tui,
+					theme,
+					getSelectListTheme(),
+					{
+						title: "Decision classifier — pick the Jev model",
+						options: classifierPickerOptions(classifiers.available, classifiers.auto && modelName(classifiers.auto), selected),
+						selected,
+					},
+					done,
+					keybindings,
+				),
+				PLAN_OVERLAY_OPTIONS,
+			);
+			if (picked !== undefined) draft.decision = { ...draft.decision, ...decisionClassifierSelection(picked) };
+			continue;
+		}
 		if (result.action === "rosters") {
-			draft.autoResolveConflicts = result.draft.autoResolveConflicts;
-			draft.useSummaryName = result.draft.useSummaryName;
-			draft.maxConcurrentAgents = result.draft.maxConcurrentAgents;
-			draft.maxVerificationRepairs = result.draft.maxVerificationRepairs;
-			draft.minimalFanoutHeader = result.draft.minimalFanoutHeader;
+			absorbOptions(result.draft);
 			draft.rosters = await showRosterManager(ctx, draft.rosters, {
 				currentThinking,
 				onChange: (rosters) => {
@@ -420,6 +557,7 @@ export async function showMoaSetup(
 		minimalFanoutHeader: finalDraft.minimalFanoutHeader,
 		cheap: finalDraft.selections[AGENT_SLOT_COUNT],
 		rosters: finalDraft.rosters,
+		decision: finalDraft.decision,
 		thinkingOverrides: { ...current.thinkingOverrides, ...finalDraft.thinkingOverrides },
 	}));
 	if (!persisted.ok) {

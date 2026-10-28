@@ -2,6 +2,8 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 import type { AgentConfig } from "../agents/discovery.ts";
 import { loadMoaConfig } from "../config/settings.ts";
+import { classifyConflictMateriality } from "../decision/classify.ts";
+import { partitionConflicts } from "../decision/materiality.ts";
 import { writeProposalFiles } from "../planning/planFile.ts";
 import { CancelRun } from "../runtime/cancelRun.ts";
 import { getFinalOutput, getResultOutput, isFailedResult } from "../runtime/results.ts";
@@ -308,11 +310,33 @@ export async function runSynthesisPhase(
 
 		if (conflicts.length > 0) {
 			const isLastRound = round === MAX_SYNTH_ROUNDS - 1;
-			if ((round < MAX_SYNTH_ROUNDS - 1 || (isLastRound && ctx.mode === "tui")) && !loadMoaConfig().autoResolveConflicts) {
+			const moaConfig = loadMoaConfig();
+			if ((round < MAX_SYNTH_ROUNDS - 1 || (isLastRound && ctx.mode === "tui")) && !moaConfig.autoResolveConflicts) {
+				// Materiality pre-filter: the decision classifier sorts the round's
+				// conflicts into decisions for the user and details that take the
+				// recommendation. Bounded by its timeout and the shared breaker; no
+				// verdict (feature off, no credentials, timeout) keeps every conflict
+				// interactive, exactly as before the classifier existed.
+				const materiality = await classifyConflictMateriality(
+					{ registry: ctx.modelRegistry, config: moaConfig.decision },
+					conflicts,
+					prompt,
+				);
+				const { material, detail } = partitionConflicts(conflicts, materiality);
+				if (material.length === 0) {
+					// Every conflict is a detail: the plan already carries the recommended
+					// choices, so take it as-is, the way auto-resolve does.
+					ctx.ui.notify(
+						`Auto-reconciled ${detail.length} conflict${detail.length === 1 ? "" : "s"} the decision classifier rated as details; the plan keeps the recommended choices.`,
+					);
+					synthOutput = remainingPlan;
+					break;
+				}
+
 				widget.stopWidget();
 				// A lingering cancel overlay must not fight the conflict overlay for focus.
 				session.closeOverlay?.();
-				const review = await showConflictReview(ctx, conflicts);
+				const review = await showConflictReview(ctx, material, { autoReconciled: detail });
 
 				if (review.cancelled) {
 					await warnIfMutated("MoA synthesis");
@@ -329,7 +353,11 @@ export async function runSynthesisPhase(
 						feedbackParts.push(`User wants to chat: ${answer.chatText ?? ""}`);
 					} else {
 						const opt = conflict.options.find((o) => o.value === answer.optionValue);
-						if (answer.kind === "recommended") {
+						if (answer.kind === "auto") {
+							feedbackParts.push(
+								`Accepted your recommendation without user review (the decision classifier rated this conflict a detail): ${opt?.label ?? answer.optionValue}`,
+							);
+						} else if (answer.kind === "recommended") {
 							feedbackParts.push(`User confirmed your recommendation: ${opt?.label ?? answer.optionValue}`);
 						} else {
 							feedbackParts.push(

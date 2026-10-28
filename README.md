@@ -75,10 +75,10 @@ Fanning out a coding task and merging the resulting token streams does not work 
 ### How a run works
 
 1. After you submit your plan prompt, a picker opens on a mode screen (**Mixture of Agents** or **Single model**). Single model — or Esc — runs the 5-phase workflow on the current model.
-2. MoA opens the **MoA Fusion Pre-flight** overview with all eight slots — five proposer slots plus a synthesizer, an implementer, and a verifier — starting empty at `(none)`, plus a **Load Roster** row above **Start fan-out** that applies a saved agent roster to every slot at once (see [Agent rosters](#agent-rosters)). Selecting any slot row opens a two-pane model/thinking picker for that one slot and returns to the overview; cancelling leaves the slot unchanged, and Backspace (or Delete) on a slot row clears it back to `(none)`. **Start fan-out** stays disabled until you assign at least two proposer slots and all three required roles (the minimum roster; the same model may fill several slots, and the extra proposer slots are optional). Thinking levels come from the model's pi registry metadata, which is authoritative for every model the registry lists; the generic `off`/`low`/`medium`/`high` list applies only to models it doesn't. Your saved choices and active model only pre-highlight a slot's picker — they never count as assignments until you confirm them — and confirmed selections are remembered in `~/.pi/agent/mf-plan/settings.json`.
+2. MoA opens the **MoA Fusion Pre-flight** overview with all eight slots — five proposer slots plus a synthesizer, an implementer, and a verifier — starting empty at `(none)`, plus a **Load Roster** row above **Start fan-out** that applies a saved agent roster to every slot at once (see [Agent rosters](#agent-rosters)). Selecting any slot row opens a two-pane model/thinking picker for that one slot and returns to the overview; cancelling leaves the slot unchanged, and Backspace (or Delete) on a slot row clears it back to `(none)`. **Start fan-out** stays disabled until you assign at least two proposer slots and all three required roles (the minimum roster; the same model may fill several slots, and the extra proposer slots are optional). Thinking levels come from the model's pi registry metadata, which is authoritative for every model the registry lists; the generic `off`/`low`/`medium`/`high` list applies only to models it doesn't. Your saved choices and active model only pre-highlight a slot's picker — they never count as assignments until you confirm them — and confirmed selections are remembered in `~/.pi/agent/mf-plan/settings.json`. With the [decision classifier](#decision-classifier) on, the overview instead opens with the roster mapped to the request's tier already applied, and a note row under the title says which roster and why.
 3. Proposers run in parallel as isolated `moa-proposer` subprocesses. Each ends with an "Open Questions / Assumptions" section rather than pausing — proposers never block waiting on input.
 4. `moa-synthesizer` reads every successful proposal (at least 1 must succeed) plus the original request, and writes one merged plan.
-5. If the proposers substantively disagreed, a conflict-review overlay opens first: one tab per conflict, plain-language options, the synthesized pick tagged **(Recommended)**, and a **Chat about this** box for free-text feedback. Your resolutions are fed back for re-synthesis. Esc cancels the whole run.
+5. If the proposers substantively disagreed, a conflict-review overlay opens first: one tab per conflict, plain-language options, the synthesized pick tagged **(Recommended)**, and a **Chat about this** box for free-text feedback. Your resolutions are fed back for re-synthesis. Esc cancels the whole run. With the [decision classifier](#decision-classifier) on, conflicts it rates as details get no tab: they take the recommendation and are listed under **Auto-reconciled** on the Submit tab.
 6. The plan opens in the same review overlay `exit_plan_mode` uses, where you can inspect any proposer's original plan, edit the synthesized one, or send the synthesizer feedback for a revised version (up to five rounds).
 7. On approval, the synthesizer makes one read-only pass to create a frozen observable checklist at `.pi/mf-plan/<slug>__criteria.md`, then plan mode exits and implementation begins in the current session using the implementer you already picked — there is **no** second picker (the single-model flow picks its implementing model up front when you choose **Single model**, and neither flow shows a model picker after approval — one appears only via `/mf-plan-implement`, or when an MoA run is resumed without a saved roster). If implementation fails (for example, auth expiration or provider error), an automatic recovery dialog prompts to retry, switch to a different model, or continue manually. You can also run `/mf-plan-implement` anytime to resume the approved plan.
 8. Once the implementation turn settles, the **verification phase** runs when a verifier is configured: the project's own `check` / `lint` / `test` scripts run first, then a read-only `moa-verifier` subprocess judges the working tree against the frozen approved plan and scores every frozen criterion pass/fail/cannot-verify. The overall verdict is derived from those scores. If criteria are unavailable, it falls back to judging plan steps directly. If it finds gaps (or a check fails), the repair prompt shows a short Simplified Technical English summary, then the verifier summary, unmet criteria or gaps, and failing project checks, followed in the TUI by three choices in order: *View full findings*, *Send verifier findings to the implementer* (a bounded **repair round**, up to the [max verification repairs](#max-verification-repairs) setting — two by default), and *Accept implementation as-is*. *View full findings* opens the complete verifier report in a read-only, scrollable popup and, when closed, returns to the same three choices, so viewing never consumes a repair round. A repair round sends the findings back to the implementer and re-verifies. The raw verdict is saved next to the plan as `<slug>__verification.md`. Once the repair budget is spent, a handoff file is written as `<slug>__verification-handoff.md` and named in the exhaustion notification. The verifier normally skips a user-cancelled implementation. On pi before 1.1, a cancel arriving as the turn settles can still start verification; on pi before 0.87, a mid-tool cancel may also be verified because the before-settle gate is unavailable.
@@ -97,7 +97,7 @@ Several safeguards target known LLM judging biases:
 - **Separate evaluation dimensions** — proposals are judged on correctness, completeness, feasibility, risk, and simplicity as distinct dimensions rather than one overall impression. The prompt states outright that confidence, detail, and length are not evidence of quality, guarding against *verbosity bias*.
 - **Agreement is signal, not proof** — where proposers agree, the synthesizer still sanity-checks the shared assumption against the repo, since independent models can share the same error. A blinded `Panel dependence:` note in the synthesizer input names how many distinct models contributed and which slots share one model, and the pre-flight picker warns when assigned slots repeat a model or provider.
 - **Auditable reasoning** — the plan opens with a Context section recording dimension reasoning, proposer alignment, and synthesis decisions, so recombination choices are inspectable. `### Proposer alignment` labels support as evidence-backed or asserted, and conflict recommendation Details lines include distinct-model support counts. Reconciliation commentary is confined there; the rest reads as one coherent plan. The orchestrator verifies all three subsections are present and rejects a first plan that omits them (one corrective retry, then a warning), the same way it enforces `## Proposer Verdicts`.
-- **Disagreements go to the user** — every substantive disagreement must be emitted as a `## Conflicts` block, even when the synthesizer is confident, so its judgment is a default you can override rather than a decision made for you. Genuine ambiguity about *your intent* instead produces a single `## Open Question`, and the synthesizer is re-run with your answer.
+- **Disagreements go to the user** — every substantive disagreement must be emitted as a `## Conflicts` block, even when the synthesizer is confident, so its judgment is a default you can override rather than a decision made for you. Genuine ambiguity about *your intent* instead produces a single `## Open Question`, and the synthesizer is re-run with your answer. The optional [decision classifier](#decision-classifier) can take the recommendation for conflicts it rates as details, but those are still listed on the overlay's Submit tab and named in the re-synthesis feedback — never resolved invisibly.
 
 **Protocol-internal, always current at runtime.** The proposer, synthesizer, and verifier prompts are tightly coupled to this extension's parsers and UI (e.g. the `## Conflicts` markup, and the verifier's `**Verdict:**`/`### Gaps` markup). MoA runs always load them from the installed extension's bundled `agents/` directory, so a protocol update can never desync from what the subprocess runs. They are never installed into `~/.pi/agent/agents/`: subagent tools in every session scan that directory and would offer them as general-purpose agents outside `/mf-plan`. Copies left there by earlier versions are removed at session start. `moa-explore` and `mf-plan` remain fully user-customizable.
 
@@ -177,7 +177,7 @@ Clarification and drafting run in-process on the active session model with no to
 | `/mf-debate` | — | Run a read-only multi-round debate between up to 5 models |
 | `/mf-spec` | — | Clarify a rough request into an approved planning brief and prepare a `/mf-plan` handoff |
 | `/mf-preview` | — | Toggle the inline/live preview of streamed agent output |
-| `/mf-plan-settings` | — | Configure the explore and cheap/fast agents, named agent rosters for the MoA roles, plan options, and max concurrent agents |
+| `/mf-plan-settings` | — | Configure the explore and cheap/fast agents, named agent rosters for the MoA roles, plan options, max concurrent agents, and the decision classifier |
 | `/mf-plan-implement` | — | Retry implementation of the last approved MoA plan, optionally with a different model |
 | `/mf-plan-clear` | — | Clear completed plan state so the next `/mf-plan` starts a fresh round; approved plans stay in `.pi/mf-plan/` and remain re-implementable |
 | `--mf-plan` | — | Start pi with plan mode enabled |
@@ -332,6 +332,39 @@ The setting persists in `~/.pi/agent/mf-plan/settings.json`:
 
 The default is **off**. A missing or non-boolean value also means off. Each row still shows its model in the MODEL cell. A resumed implementation table has no Plan or Synthesize rows, so it does not show those model names. The setting is read once when a run starts, so edits apply to the next run, not one already in progress.
 
+#### Decision classifier
+
+The **decision classifier** section in `/mf-plan-settings` lets a Jev classifier — the small, fast classifier model pi serves, the same one `pi-topping-routesense` routes with — make two decisions that otherwise fall entirely to you:
+
+- **Pre-flight sizing.** After you submit a plan prompt, the request is rated SIMPLE, MEDIUM, COMPLEX or REASONING, and the pre-flight opens with the [agent roster](#agent-rosters) you mapped to that tier already applied. A note row under the title says which roster and why (`Pre-filled roster cheap: classifier rated this request SIMPLE (91%)`). Every slot stays editable and clearable, exactly as after **Load Roster**; a complete suggestion lands the cursor on **Start fan-out**, so accepting it is one more Enter. A tier with no mapped roster, or whose roster was deleted, only shows the verdict.
+- **Conflict materiality.** When the synthesizer surfaces `## Conflicts`, each one is rated **material** — a different technology, a different set of files, a different data model or interface, different sequencing, or a security, compatibility, cost or performance consequence; you decide — or **detail** — naming, layout, test organization, equivalent mechanisms; the recommendation stands. Only material conflicts get a tab in the review overlay. Details are listed under **Auto-reconciled** on the Submit tab and fed back to the synthesizer as accepted without user review. A round whose conflicts are all details skips the overlay with a notification, the same way **auto resolve conflicts** does. A conflict with no recommended option is always material, and so is any conflict the classifier did not clearly rate.
+
+The rows:
+
+- **decision classifier** — Space toggles the feature. Off by default. Off, or no classifier with credentials, means the pre-flight and the conflict overlay behave exactly as described above without this section.
+- **classifier model** — Enter opens the classifier picker shared with routesense: `auto` (the first Jev model with credentials, named on the row) or any credentialed classifier pinned as `provider/model`. A pin whose credentials disappear reads `(unavailable)`, and the next credentialed known model answers until you change it.
+- **simple roster**, **medium roster**, **complex roster**, **reasoning roster** — ←/→ picks a saved roster for that tier, or `(none)`. A reasonable start: SIMPLE → two cheap proposers and a cheap verifier; MEDIUM → two or three proposers with your usual synthesizer; COMPLEX → three or four proposers with a strong synthesizer; REASONING → five proposers and your strongest synthesizer.
+
+`auto` tries the Jev models pi documents in order: `typesafe/jev-latest`, `openrouter/typesafe/jev-1.13`, `cloudflare-workers-ai/typesafe/jev`, `vercel-ai-gateway/typesafe-ai/jev`, `opencode/jev-1.13`. The classifier is not agentic: it sees the plan request text and the parsed conflicts, never the repository.
+
+The block persists in `~/.pi/agent/mf-plan/settings.json`:
+
+```json
+{
+  "decision": {
+    "enabled": true,
+    "provider": "auto",
+    "model": "auto",
+    "timeoutMs": 3000,
+    "circuitBreakerEnabled": true,
+    "circuitBreakerCooldownSeconds": 30,
+    "tierRosters": { "SIMPLE": "cheap", "REASONING": "full" }
+  }
+}
+```
+
+`timeoutMs` and the circuit breaker are file-only. A classification that outlives the timeout is a timeout, not a verdict: the pre-flight opens unchanged and every conflict stays interactive. With the breaker on, a timeout also skips the classifier entirely for the cooldown, then admits one probe; other errors never open it, and the pre-flight and the conflict overlay share one breaker. The pre-flight wait shows a small **Sizing the roster** card that Esc skips. Malformed fields fall back one by one — a half pin reads as `auto`, unknown tiers and invalid roster names are dropped, out-of-range numbers clamp — so a bad block can never block a run.
+
 ### Parallel execution
 
 In the single-model flow, Phase 1 launches up to **3 moa-explore agents in parallel** and Phase 2 up to **1 mf-plan agent**. Child-agent concurrency is configurable from 1 to 8 in `/mf-plan-settings` (default **1**); it applies to MoA proposer fan-out, opinion fan-out, debate rounds, and `mf_plan_subagent` parallel mode, including retries. A planless MoA proposer retries as soon as its slot settles, within the same worker slot and concurrency limit. The separate **8-task submission cap** per batch is unchanged. Per-task output is capped at 50KB.
@@ -373,9 +406,14 @@ src/
 │   └── functionKeys.ts      # F-key press matching (incl. Kitty encoding)
 ├── config/
 │   ├── settings.ts          # Persistent MoA settings
-│   ├── rosters.ts           # Agent-roster types, limits, and validation
+│   ├── rosters.ts           # Agent-roster types, limits, validation, tier lookup
 │   ├── modelCatalogue.ts    # Registry-backed selectable model cache
 │   └── planName.ts          # LLM-summarized plan names
+├── decision/
+│   ├── tiers.ts             # Plan-request tier rubric and classifier question
+│   ├── materiality.ts       # Conflict material/detail rubric, state, and answer readers
+│   ├── classify.ts          # Decision gate: registry, circuit breaker, tier and materiality calls
+│   └── preflight.ts         # Tier verdict → suggested roster for the pre-flight
 ├── agents/
 │   ├── discovery.ts         # User/project agent discovery and parsing
 │   ├── authoritative.ts     # Bundled-agent resolution and installation

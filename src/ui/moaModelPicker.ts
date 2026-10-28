@@ -24,7 +24,11 @@
  *
  * Saved and current-model choices only seed a slot picker's initial highlight
  * while that slot is still empty — they never count as assignments, so
- * readiness always reflects explicit selections.
+ * readiness always reflects explicit selections. The one exception is a
+ * decision-classifier suggestion: when the classifier rated the plan request
+ * and the user mapped that tier to a roster, the overview opens with that
+ * roster already applied (and says so in a note row), exactly as if the user
+ * had loaded it — every slot stays editable and clearable.
  *
  * Models and thinking levels both come from the shared registry catalogue,
  * so a confirmed selection is usable by construction and nothing verifies
@@ -58,6 +62,7 @@ import {
 } from "../shared/modelRefs.ts";
 import { defaultThinkingForModel, thinkingOptionsForModel } from "../config/settings.ts";
 import { rosterSummary, type PlanRoster, type RosterSlot } from "../config/rosters.ts";
+import { suggestionNote, type RosterSuggestion } from "../decision/preflight.ts";
 
 const HINT_BASE = "type filters models • ↑↓ navigate pane • tab panes/buttons • ←→ switch/select • enter select";
 
@@ -144,6 +149,8 @@ class MoaModelPickerComponent implements Component {
 	private verifierRef: ModelRef | undefined;
 	private verifierThinking: ThinkingLevel | undefined;
 	private readonly thinkingSelections: Record<string, ThinkingLevel> = {};
+	/** Note row under the overview title describing the classifier's verdict, when there was one. */
+	private readonly suggestionNote: string | undefined;
 
 	constructor(
 		private readonly tui: TUI,
@@ -154,6 +161,7 @@ class MoaModelPickerComponent implements Component {
 		currentThinking: ThinkingLevel,
 		rosters: PlanRoster[],
 		private readonly ctx: ExtensionContext,
+		private readonly suggestion: RosterSuggestion | undefined,
 		private readonly done: (result: MoaPickerResult | undefined) => void,
 	) {
 		this.modeIndex = Math.max(0, MODE_ITEMS.findIndex((i) => i.value === this.defaults.mode));
@@ -171,6 +179,11 @@ class MoaModelPickerComponent implements Component {
 			}))
 			.sort((a, b) => a.roster.name.localeCompare(b.roster.name));
 		this.twoPane = createMoaModelPicker(tui, theme, availableRefs, config, currentThinking, ctx);
+		// A suggested roster is applied up front, before any screen renders, so the
+		// overview the user first sees already reflects it.
+		this.suggestionNote = suggestion
+			? suggestionNote(suggestion, suggestion.roster ? this.fillFromRoster(suggestion.roster) : [])
+			: undefined;
 	}
 
 	/** The committed model/thinking pair for a slot picker screen, if assigned. */
@@ -201,7 +214,9 @@ class MoaModelPickerComponent implements Component {
 			return;
 		}
 		this.screen = CONFIRM_SCREEN;
-		this.confirmIndex = 0;
+		// A complete suggested roster lands the cursor on Start, so accepting the
+		// classifier's sizing is one more Enter; anything else starts at the top.
+		this.confirmIndex = this.suggestion?.roster && this.isReady() ? START_ROW : 0;
 		this.tui.requestRender();
 	}
 
@@ -313,10 +328,10 @@ class MoaModelPickerComponent implements Component {
 	/**
 	 * Replace every slot assignment with a roster's — wholesale, so a 2-proposer
 	 * roster clears stale picks from slots 3–5. Slots whose model is no longer
-	 * available are cleared and reported; the roster definition itself is never
-	 * modified.
+	 * available are cleared and their labels returned; the roster definition
+	 * itself is never modified.
 	 */
-	private applyRoster(roster: PlanRoster): void {
+	private fillFromRoster(roster: PlanRoster): string[] {
 		const isAvailable = (slot: RosterSlot) => this.availableLabels.has(modelRefLabel(slot.ref));
 		const skipped: string[] = [];
 		const apply = (label: string, slot: RosterSlot | undefined, set: (ref: ModelRef, thinking: ThinkingLevel) => void, clear: () => void): void => {
@@ -343,6 +358,12 @@ class MoaModelPickerComponent implements Component {
 		apply("Verifier", roster.verifier,
 			(ref, thinking) => { this.verifierRef = ref; this.verifierThinking = thinking; },
 			() => { this.verifierRef = undefined; this.verifierThinking = undefined; });
+		return skipped;
+	}
+
+	/** Load a roster from the Load Roster screen: fill the slots, report skips, return to the overview. */
+	private applyRoster(roster: PlanRoster): void {
+		const skipped = this.fillFromRoster(roster);
 		if (skipped.length > 0) {
 			this.ctx.ui.notify(`Roster ${roster.name}: skipped ${skipped.join(", ")} — model not available`, "warning");
 		}
@@ -614,7 +635,10 @@ class MoaModelPickerComponent implements Component {
 			const warningRows = warning
 				? wrapWords(warning, bodyWidth - 1).map((line) => row(th.fg("dim", line)))
 				: [];
-			const reviewRows = [loadRow, row(""), ...slotRows.slice(1, -1), row(""), ...warningRows, startRow];
+			const noteRows = this.suggestionNote
+				? [...wrapWords(this.suggestionNote, bodyWidth - 1).map((line) => row(th.fg("muted", line))), row("")]
+				: [];
+			const reviewRows = [...noteRows, loadRow, row(""), ...slotRows.slice(1, -1), row(""), ...warningRows, startRow];
 			const lines = [
 				topBorder,
 				row(th.fg("accent", "MoA Fusion Pre-flight")),
@@ -628,11 +652,9 @@ class MoaModelPickerComponent implements Component {
 			// Compact: drop the hints row, then window the visual rows around the
 			// pointer so the selected row stays visible without losing separators.
 			const maxSlotRows = Math.max(1, viewport - 4);
-			const selectedVisualIndex = this.confirmIndex === LOAD_ROW
-				? 0
-				: this.confirmIndex === START_ROW
-					? reviewRows.length - 1
-					: this.confirmIndex + 1;
+			const selectedVisualIndex = this.confirmIndex === START_ROW
+				? reviewRows.length - 1
+				: noteRows.length + (this.confirmIndex === LOAD_ROW ? 0 : this.confirmIndex + 1);
 			const start = Math.max(0, Math.min(selectedVisualIndex - Math.floor(maxSlotRows / 2), reviewRows.length - maxSlotRows));
 			return [
 				topBorder,
@@ -737,6 +759,7 @@ class MoaModelPickerComponent implements Component {
 export async function showMoaModelPicker(
 	ctx: ExtensionContext,
 	currentThinking: ThinkingLevel,
+	options: { suggestion?: RosterSuggestion } = {},
 ): Promise<MoaPickerResult | undefined> {
 	if (!ctx.hasUI) return { mode: "single" };
 
@@ -780,6 +803,7 @@ export async function showMoaModelPicker(
 				currentThinking,
 				saved.rosters,
 				ctx,
+				options.suggestion,
 				done,
 			),
 		{

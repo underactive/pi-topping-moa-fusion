@@ -22,7 +22,11 @@ export interface Conflict {
 
 export interface ConflictAnswer {
 	optionValue: string;
-	kind: "recommended" | "alternative" | "chat";
+	/**
+	 * How the answer came about. `auto` is the recommended option taken without
+	 * user review because the decision classifier rated the conflict a detail.
+	 */
+	kind: "recommended" | "alternative" | "chat" | "auto";
 	chatText?: string;
 }
 

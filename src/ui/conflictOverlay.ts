@@ -10,6 +10,11 @@
  * `Editor` for free-form clarifying text. Modeled on the tab-bar + Editor
  * interaction from examples/extensions/questionnaire.ts, rendered inside the
  * bordered-box chrome from cancelOverlay.ts / planReviewOverlay.ts.
+ *
+ * When the decision classifier has rated some conflicts as details, those
+ * arrive as `autoReconciled`: they get no tab, their recommended option is
+ * already in the answers (kind `auto`), and the Submit tab lists them under
+ * an auto-reconciled heading so nothing is accepted invisibly.
  */
 
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
@@ -23,6 +28,7 @@ import {
 	type Component,
 	type TUI,
 } from "@earendil-works/pi-tui";
+import { autoReconciledAnswers, optionOutcome, recommendedOption } from "../decision/materiality.ts";
 import { CHAT_VALUE, chatOption, type Conflict, type ConflictAnswer, type ConflictOption } from "../moa/conflicts.ts";
 import {
 	ROUNDED_SINGLE_BOX,
@@ -39,16 +45,27 @@ export interface ConflictReviewResult {
 	answers: Map<string, ConflictAnswer>;
 }
 
-/** Show the conflict-review overlay. Resolves when the user submits or cancels (Esc). */
+export interface ConflictReviewOptions {
+	/** Conflicts the decision classifier rated as details: no tab, recommended option pre-answered as `auto`. */
+	autoReconciled?: Conflict[];
+}
+
+/**
+ * Show the conflict-review overlay for the conflicts that need the user.
+ * Resolves when the user submits or cancels (Esc); the answers include an
+ * `auto` entry for every auto-reconciled conflict that had a recommendation.
+ */
 export async function showConflictReview(
 	ctx: ExtensionContext,
 	conflicts: Conflict[],
+	options: ConflictReviewOptions = {},
 ): Promise<ConflictReviewResult> {
+	const autoReconciled = options.autoReconciled ?? [];
 	if (ctx.mode !== "tui" || conflicts.length === 0) {
-		return { cancelled: false, answers: new Map() };
+		return { cancelled: false, answers: autoReconciledAnswers(autoReconciled) };
 	}
 	const result = await ctx.ui.custom<ConflictReviewResult>(
-		(tui, theme, _keybindings, done) => new ConflictReviewComponent(tui, theme, conflicts, done),
+		(tui, theme, _keybindings, done) => new ConflictReviewComponent(tui, theme, conflicts, autoReconciled, done),
 		{
 			overlay: true,
 			overlayOptions: {
@@ -71,20 +88,24 @@ function withChatOption(conflict: Conflict): Conflict {
 
 class ConflictReviewComponent implements Component {
 	private readonly conflicts: Conflict[];
+	private readonly autoReconciled: Conflict[];
 	private currentTab = 0; // 0..conflicts.length-1 = conflict tabs, conflicts.length = Submit
 	private optionIndex = 0;
 	private inputMode = false;
 	private chatConflictId: string | null = null;
-	private readonly answers = new Map<string, ConflictAnswer>();
+	private readonly answers: Map<string, ConflictAnswer>;
 	private readonly editor: Editor;
 
 	constructor(
 		private readonly tui: TUI,
 		private readonly theme: Theme,
 		conflicts: Conflict[],
+		autoReconciled: Conflict[],
 		private readonly done: (result: ConflictReviewResult) => void,
 	) {
 		this.conflicts = conflicts.map(withChatOption);
+		this.autoReconciled = autoReconciled;
+		this.answers = autoReconciledAnswers(autoReconciled);
 
 		const editorTheme: EditorTheme = {
 			borderColor: (s) => theme.fg("accent", s),
@@ -238,12 +259,14 @@ class ConflictReviewComponent implements Component {
 		const bottom = frame.bottom();
 		const row = frame.row;
 
+		const autoCount = this.autoReconciled.length;
+		const autoSummary = autoCount > 0 ? ` · ${autoCount} auto-reconciled` : "";
 		const lines: string[] = [];
 		lines.push(top);
 		lines.push(
 			row(
 				th.fg("accent", "Resolve conflicts") +
-					th.fg("dim", ` Review choices · ${this.answeredCount()}/${this.conflicts.length} answered`),
+					th.fg("dim", ` Review choices · ${this.answeredCount()}/${this.conflicts.length} answered${autoSummary}`),
 			),
 		);
 		lines.push(sep);
@@ -305,6 +328,20 @@ class ConflictReviewComponent implements Component {
 					bodyWidth,
 				)) {
 					lines.push(row(l));
+				}
+			}
+			if (this.autoReconciled.length > 0) {
+				lines.push(row(""));
+				lines.push(row(th.fg("muted", "Auto-reconciled — rated details by the decision classifier, taking the recommendation:")));
+				for (const conflict of this.autoReconciled) {
+					const recommended = recommendedOption(conflict);
+					const outcome = recommended ? optionOutcome(recommended) : "(no recommendation)";
+					for (const l of wrapTextWithAnsi(
+						`${th.fg("muted", `${conflict.label}: `)}${th.fg("dim", outcome)}`,
+						bodyWidth,
+					)) {
+						lines.push(row(l));
+					}
 				}
 			}
 			lines.push(row(""));
