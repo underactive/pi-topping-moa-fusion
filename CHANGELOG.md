@@ -5,7 +5,7 @@
 ### Changed
 
 - Planless MoA proposer retries now start as soon as their slot settles, instead of waiting for the slowest proposer. They reuse the proposer's concurrency slot and cancel-overlay row; cancelling a retry still drops that slot without the replacement prompt.
-- Update `@underactive/pi-topping-primitives` from `^0.10.0` to `^0.11.0`. No imports changed; only primitives 0.11.0 glyphs were added, with no visible behavior change.
+- Update `@underactive/pi-topping-primitives` from `^0.10.0` to `^0.12.1`. 0.11.0 added glyphs this extension does not use; 0.12.0 adds `./classifier`, which the decision classifier imports for the Jev model chain, the normalized classify call, the answer readers, the circuit breaker, the persisted selection shape and the shared classifier picker; 0.12.1 fixes the primitives repo's own package-shape guard test, so CI passes for 0.12.0's export map and the published contents are unaffected.
 
 ## [0.5.0]
 
