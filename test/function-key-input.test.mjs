@@ -24,8 +24,8 @@ for (const [data, key, expected] of sequences) {
 	assert.equal(matchesFunctionKeyPress(data, key), expected, `${JSON.stringify(data)} must match ${key} as ${expected}`);
 }
 
-assert.equal(isKeyRelease("\x1b[1;1:3Q"), false, "Kitty F2 release alias needs the explicit suffix guard");
-assert.equal(isKeyRepeat("\x1b[1;1:2Q"), false, "Kitty F2 repeat alias needs the explicit suffix guard");
+assert.equal(isKeyRelease("\x1b[1;1:3Q"), true, "pi-tui 1.5.0 recognises Kitty F2 release suffixes");
+assert.equal(isKeyRepeat("\x1b[1;1:2Q"), true, "pi-tui 1.5.0 recognises Kitty F2 repeat suffixes");
 assert.equal(isKeyRelease("\x1b[12;1:3~"), true, "legacy F2 release must be rejected");
 assert.equal(isKeyRelease("\x1b[27;1:3u"), true, "Kitty release must be rejected");
 

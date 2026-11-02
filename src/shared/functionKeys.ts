@@ -16,7 +16,8 @@ export function matchesFunctionKeyPress(data: string, key: KeyId): boolean {
 	if (/:[23][PQRS]$/.test(data)) return false;
 	if (matchesKey(data, key)) return true;
 
-	// Compatibility shim for pi-tui's Kitty F1-F4 gap; remove once upstream supports these aliases.
+	// Compatibility shim: pi-tui 1.5.0 matchesKey still misses the bare Kitty ESC[1P/ESC[1Q/ESC[1S form; re-test ESC[1Q before removing.
+	// The f3 "R" entry is not an upstream gap: pi-tui never parses ESC[1;<mod>R, which collides with cursor position reports.
 	const terminator = FUNCTION_KEY_KITTY_TERMINATORS[key];
 	if (terminator === undefined) return false;
 

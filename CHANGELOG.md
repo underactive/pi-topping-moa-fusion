@@ -14,6 +14,8 @@
 - Planless MoA proposer retries now start as soon as their slot settles, instead of waiting for the slowest proposer. They reuse the proposer's concurrency slot and cancel-overlay row; cancelling a retry still drops that slot without the replacement prompt.
 - Update `@underactive/pi-topping-primitives` from `^0.10.0` to `^0.12.1`. 0.11.0 added glyphs this extension does not use; 0.12.0 adds `./classifier`, which the decision classifier imports for the Jev model chain, the normalized classify call, the answer readers, the circuit breaker, the persisted selection shape and the shared classifier picker; 0.12.1 fixes the primitives repo's own package-shape guard test, so CI passes for 0.12.0's export map and the published contents are unaffected.
 - `/mf-plan-settings` now also configures the decision classifier; its command description says so.
+- Verified compatibility with pi 1.5.0: no pi export this extension imports was removed or changed, no package entry point moved, and typecheck and the full test suite pass against 1.5.0. The function-key test now records that pi-tui 1.5.0 recognises Kitty F1-F4 release and repeat events itself; the bare `ESC[1Q` compatibility shim stays.
+- Updated all four pi development dependencies from 1.4.0 to 1.5.0.
 
 ### Fixed
 
