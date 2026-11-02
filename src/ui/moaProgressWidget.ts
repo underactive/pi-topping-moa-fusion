@@ -349,6 +349,11 @@ export class MoaProgressWidget implements MoaProgressView {
 		return this.active;
 	}
 
+	/** True while the run clock is paused: a prompt, picker, overlay or questionnaire waits on the user, or a prompt took the table down. */
+	isWaitingForUser(): boolean {
+		return this.elapsedPauseDepth > 0;
+	}
+
 	/** Pause the run clock while a prompt, picker, or questionnaire waits on the user. */
 	pauseElapsed(now = Date.now()): void {
 		this.elapsedPauseDepth++;

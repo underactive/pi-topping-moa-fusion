@@ -218,39 +218,45 @@ export default function mfPlanExtension(pi: ExtensionAPI): void {
 				?? (resolvedVerifier ? config.thinkingOverrides[modelRefLabel(resolvedVerifier)] : undefined);
 			let resolvedCriteria = handoff?.verificationCriteria
 				?? (handoff?.repoPlanSlug ? readRepoPlanFile(ctx.cwd, handoff.repoPlanSlug, "criteria") : undefined);
-			if (!resolvedCriteria && resolvedVerifier && config.synthesizer) {
-				installShippedAgents();
-				const generated = await runCriteriaGeneration({
-					ctx,
-					agents: withAuthoritativeMoaAgents(discoverAgents(ctx.cwd, "user").agents, shippedAgentsDir()),
-					synthesizer: config.synthesizer,
-					thinking: config.thinkingOverrides[modelRefLabel(config.synthesizer)],
-					plan,
-				});
-				if (generated) {
-					resolvedCriteria = generated.markdown;
-					if (handoff?.repoPlanSlug) saveRepoPlanFile(resolvedCriteria, ctx.cwd, handoff.repoPlanSlug, "criteria");
-				} else {
-					ctx.ui.notify("Verification criteria could not be generated; the verifier will judge plan steps directly.", "warning");
+			// Criteria generation and baseline lookup run before implementation is pending, so keep the pane Working across both.
+			const releaseWork = controller.holdWork();
+			try {
+				if (!resolvedCriteria && resolvedVerifier && config.synthesizer) {
+					installShippedAgents();
+					const generated = await runCriteriaGeneration({
+						ctx,
+						agents: withAuthoritativeMoaAgents(discoverAgents(ctx.cwd, "user").agents, shippedAgentsDir()),
+						synthesizer: config.synthesizer,
+						thinking: config.thinkingOverrides[modelRefLabel(config.synthesizer)],
+						plan,
+					});
+					if (generated) {
+						resolvedCriteria = generated.markdown;
+						if (handoff?.repoPlanSlug) saveRepoPlanFile(resolvedCriteria, ctx.cwd, handoff.repoPlanSlug, "criteria");
+					} else {
+						ctx.ui.notify("Verification criteria could not be generated; the verifier will judge plan steps directly.", "warning");
+					}
 				}
+				const updatedHandoff: ImplementationHandoff = {
+					...handoff,
+					plan,
+					planFilePath: filePath,
+					model: selection?.ref ?? handoff?.model ?? ctx.model,
+					thinking: selection?.thinking ?? handoff?.thinking ?? controller.currentThinkingLevel(),
+					verifier: resolvedVerifier,
+					verifierThinking: resolvedVerifierThinking,
+					verificationCriteria: resolvedCriteria,
+					verificationRepairs: handoff?.verificationRepairs ?? 0,
+					// Keep the original baseline when resuming, so commits from the earlier
+					// attempt stay in the verifier's diff.
+					baselineCommit: handoff?.baselineCommit ?? await resolveHeadCommit(ctx.cwd),
+					timestamp: Date.now(),
+				};
+				controller.setImplementationHandoff(updatedHandoff);
+				controller.markImplementationPending(ctx);
+			} finally {
+				releaseWork();
 			}
-			const updatedHandoff: ImplementationHandoff = {
-				...handoff,
-				plan,
-				planFilePath: filePath,
-				model: selection?.ref ?? handoff?.model ?? ctx.model,
-				thinking: selection?.thinking ?? handoff?.thinking ?? controller.currentThinkingLevel(),
-				verifier: resolvedVerifier,
-				verifierThinking: resolvedVerifierThinking,
-				verificationCriteria: resolvedCriteria,
-				verificationRepairs: handoff?.verificationRepairs ?? 0,
-				// Keep the original baseline when resuming, so commits from the earlier
-				// attempt stay in the verifier's diff.
-				baselineCommit: handoff?.baselineCommit ?? await resolveHeadCommit(ctx.cwd),
-				timestamp: Date.now(),
-			};
-			controller.setImplementationHandoff(updatedHandoff);
-			controller.markImplementationPending(ctx);
 
 			const note = "This is a manual resume of the approved plan.";
 			await pi.sendUserMessage(

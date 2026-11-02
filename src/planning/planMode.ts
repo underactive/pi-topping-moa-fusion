@@ -42,6 +42,7 @@ import { showCancelOverlay } from "../ui/cancelOverlay.ts";
 import { UI_TICK_MS } from "../ui/chrome.ts";
 import { MoaProgressWidget } from "../ui/moaProgressWidget.ts";
 import { showObserveOverlay, type ObserveSession } from "../ui/observeOverlay.ts";
+import { ProgramStatusBridge, captureProgramStatusSink, deriveMoaProgramStatus, type MoaProgramStatus } from "../ui/programStatus.ts";
 import { planNamingOverlay, withWorkingOverlay } from "../ui/workingOverlay.ts";
 import { ASK_USER_QUESTION_TOOL_NAME, createAskUserQuestionTracker, isAskUserQuestionInstalled } from "./askUserQuestion.ts";
 import {
@@ -110,7 +111,8 @@ function readBranchEntries(ctx: ExtensionContext): readonly ScannedEntry[] {
 	}
 }
 
-export function createPlanModeController(pi: ExtensionAPI) {
+export function createPlanModeController(pi: ExtensionAPI, options: { programStatus?: ProgramStatusBridge } = {}) {
+	const programStatus = options.programStatus ?? new ProgramStatusBridge();
 	let planModeEnabled = false;
 	let toolsBeforePlanMode: string[] | undefined;
 	let needsExitReminder = false;
@@ -124,6 +126,9 @@ export function createPlanModeController(pi: ExtensionAPI) {
 	let implementationHandoff: ImplementationHandoff | undefined;
 	let implementationPending = false;
 	let verificationInFlight = false;
+	let implementationRetryInFlight = false;
+	let workHolds = 0;
+	let workHoldGeneration = 0;
 	const omittedEntryIds = new Set<string>();
 	let lastImplementationStopReason: string | undefined;
 	// The implementer's final assistant text, captured while pending so the
@@ -213,6 +218,25 @@ export function createPlanModeController(pi: ExtensionAPI) {
 		if (!ctx.isIdle() || implementationPending || activeCancelSession?.run) return "working";
 		return "waiting";
 	};
+	const moaProgramStatus = (ctx: ExtensionContext): MoaProgramStatus => {
+		const widget = runningProgressWidget ?? activeProgressWidget;
+		const phase = widget?.activePhase();
+		const inFlight = activeCancelSession?.run !== undefined || implementationPending || workHolds > 0;
+		return deriveMoaProgramStatus({
+			piRunActive: !ctx.isIdle(),
+			inFlight,
+			engaged: inFlight || verificationInFlight || implementationRetryInFlight || runningProgressWidget !== undefined,
+			widget: widget ? { waiting: widget.isWaitingForUser(), phase: phase ? widget.phaseLabel(phase) : undefined } : undefined,
+			title: activeCancelSession?.title,
+		});
+	};
+	const syncProgramStatus = (ctx: ExtensionContext): void => {
+		try {
+			programStatus.sync(moaProgramStatus(ctx), footerError ?? pi.getSessionName?.());
+		} catch {
+			// Stale ctx after /reload; the next session_start re-attaches.
+		}
+	};
 	const renderFooter = (ctx: ExtensionContext): string | undefined => {
 		const runActive = implementationPending || activeProgressWidget !== undefined || activeCancelSession?.run !== undefined;
 		if (!planModeEnabled && !runActive && !footerError) return undefined;
@@ -220,6 +244,7 @@ export function createPlanModeController(pi: ExtensionAPI) {
 		const label = planModeEnabled ? "MoA Fusion (plan mode)" : "MoA Fusion";
 		return `${dot} ${ctx.ui.theme.fg("dim", label)}`;
 	};
+	// Do not sync OSC 7501 here: this runs inside pi event handlers, before pi's own reporter writes.
 	const updateStatus = (ctx: ExtensionContext): void => {
 		try {
 			const rendered = renderFooter(ctx);
@@ -245,7 +270,10 @@ export function createPlanModeController(pi: ExtensionAPI) {
 		// The dirty-check avoids repeated status writes while state is unchanged.
 		footerTimer = setInterval(() => {
 			const tickCtx = lastFooterCtx;
-			if (tickCtx) updateStatus(tickCtx);
+			if (tickCtx) {
+				updateStatus(tickCtx);
+				syncProgramStatus(tickCtx);
+			}
 		}, UI_TICK_MS);
 		footerTimer.unref();
 	};
@@ -527,6 +555,17 @@ export function createPlanModeController(pi: ExtensionAPI) {
 		questionnaireBusy,
 		getActiveCancelSession: () => activeCancelSession,
 		setActiveCancelSession: (session: CancelSession | undefined) => { activeCancelSession = session; },
+		/** Count a MoA subprocess stretch that publishes no cancel session as working. */
+		holdWork: (): (() => void) => {
+			const generation = workHoldGeneration;
+			workHolds++;
+			let released = false;
+			return () => {
+				if (released) return;
+				released = true;
+				if (generation === workHoldGeneration) workHolds = Math.max(0, workHolds - 1);
+			};
+		},
 		getActiveObserveSession: () => activeObserveSession,
 		getLastReentryState: () => lastReentryState,
 		clearActiveRunMoaInfo: () => { activeRunMoaInfo = undefined; persistState(); },
@@ -544,6 +583,7 @@ export function createPlanModeController(pi: ExtensionAPI) {
 		moaRunHost,
 		applyImplementingSelection: moaRunHost.applyImplementingSelection,
 		onAgentStart: (_event: AgentStartEvent, ctx: ExtensionContext) => {
+			programStatus.notePiReport();
 			footerError = undefined;
 			updateStatus(ctx);
 		},
@@ -673,6 +713,8 @@ export function createPlanModeController(pi: ExtensionAPI) {
 			}
 		},
 		onAgentSettled: (event: AgentSettledEvent, ctx: ExtensionContext) => {
+			programStatus.notePiReport();
+			setImmediate(() => syncProgramStatus(ctx));
 			updateStatus(ctx);
 			const verificationPermitted = verificationPermittedAtSettle;
 			verificationPermittedAtSettle = false;
@@ -715,8 +757,10 @@ export function createPlanModeController(pi: ExtensionAPI) {
 				}
 			};
 			if (implementationTurnFailed(stopReason) && implementationHandoff && !runAborted) {
+				implementationRetryInFlight = true;
 				void runImplementationRetryFlow(ctx, moaRunHost, implementationHandoff)
-					.catch(reportFlowFailure("Implementation retry"));
+					.catch(reportFlowFailure("Implementation retry"))
+					.finally(() => { implementationRetryInFlight = false; });
 				return;
 			}
 			// Older hosts omit the settled aborted flag for mid-tool cancellation, leaving
@@ -783,6 +827,10 @@ export function createPlanModeController(pi: ExtensionAPI) {
 			activeObserveSession = undefined;
 			implementationHandoff = undefined;
 			verificationInFlight = false;
+			implementationRetryInFlight = false;
+			workHolds = 0;
+			workHoldGeneration++;
+			programStatus.reset();
 			omittedEntryIds.clear();
 			footerError = undefined;
 			lastRenderedFooter = undefined;
@@ -831,6 +879,7 @@ export function createPlanModeController(pi: ExtensionAPI) {
 				// A stale session-start context cannot be notified safely.
 			}
 			updateStatus(ctx);
+			programStatus.attach(ctx.mode === "tui" ? captureProgramStatusSink(ctx.ui) : undefined);
 			startFooterTicker(ctx);
 			if (ctx.mode === "tui" && typeof ctx.ui.onTerminalInput === "function") {
 				unsubscribeLivePreviewInput = ctx.ui.onTerminalInput((data) => {
@@ -845,6 +894,11 @@ export function createPlanModeController(pi: ExtensionAPI) {
 		onSessionShutdown: (_event: { reason: string }) => {
 			implementationPending = false;
 			verificationInFlight = false;
+			implementationRetryInFlight = false;
+			workHolds = 0;
+			workHoldGeneration++;
+			programStatus.reset();
+			programStatus.detach();
 			omittedEntryIds.clear();
 			lastImplementationStopReason = undefined;
 			lastImplementationReport = undefined;

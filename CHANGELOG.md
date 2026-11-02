@@ -18,6 +18,7 @@
 ### Fixed
 
 - Verification no longer loses sight of committed work. Implementation handoffs record the commit checked out at approval, and the verifier's git evidence diffs from that baseline to the working tree, listing the commits made since, the changed files and the patch. Criteria such as "only these files changed" or "README is unchanged from `main`" could previously only come back `cannot-verify` once the implementer committed, because the verifier saw only `git diff HEAD` and cannot run git itself. Patches are packed whole, smallest file first, within the existing 64 KB budget, and any omitted file is named. Criteria generation is told to phrase scope checks against that baseline diff. A handoff saved before this change falls back to `git diff HEAD`, and the evidence says that committed work is not shown.
+- Herdr-app's Agent pane no longer reads Idle while MoA Fusion works outside a pi turn. Fan-out, synthesis, criteria generation, project checks and verification report Working over OSC 7501, MoA prompts report Blocked, and the end of a run reports finished.
 
 ## [0.5.0]
 
