@@ -12,6 +12,7 @@ import {
 import { getPlan, getPlansDirectory, getRepoPlanDirectory, isValidPlanSlug } from "../planning/planFile.ts";
 import { showImplementingModelPicker } from "../ui/moaModelPicker.ts";
 import type { MoaRunHost } from "./runContext.js";
+import { isFullCommitOid } from "./verifyGate.ts";
 
 export interface ImplementationHandoff {
 	plan: string;
@@ -26,6 +27,11 @@ export interface ImplementationHandoff {
 	verificationCriteria?: string;
 	/** How many verifier-driven repair rounds this handoff has already consumed. */
 	verificationRepairs?: number;
+	/**
+	 * HEAD when implementation was handed off. Verification diffs from here so
+	 * committed work stays visible; set once and carried through every update.
+	 */
+	baselineCommit?: string;
 	timestamp: number;
 }
 
@@ -103,6 +109,14 @@ export function validateImplementationHandoff(value: unknown): ImplementationHan
 		verificationRepairs = candidate.verificationRepairs;
 	}
 
+	let baselineCommit: string | undefined;
+	if (candidate.baselineCommit !== undefined) {
+		if (!isFullCommitOid(candidate.baselineCommit)) {
+			return undefined;
+		}
+		baselineCommit = candidate.baselineCommit;
+	}
+
 	return {
 		plan: candidate.plan,
 		planFilePath: candidate.planFilePath,
@@ -113,6 +127,7 @@ export function validateImplementationHandoff(value: unknown): ImplementationHan
 		verifierThinking,
 		verificationCriteria,
 		verificationRepairs,
+		baselineCommit,
 		timestamp: candidate.timestamp,
 	};
 }

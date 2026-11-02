@@ -278,8 +278,9 @@ None.
 	// The implementer's report is flagged as an untrusted claim, not evidence.
 	assert.match(task, /UNTRUSTED CLAIM/);
 	assert.match(task, /wired everything up flawlessly/);
-	// The diff rides along, caveated.
-	assert.match(task, /git diff HEAD/);
+	// The diff rides along, caveated as orchestrator-collected evidence.
+	assert.match(task, /## Changes since implementation began \(git evidence collected by the orchestrator/);
+	assert.match(task, /you cannot run git and do not need to/);
 	assert.match(task, /export const widget = 1/);
 	// The script gate results are handed over as evidence.
 	assert.match(task, /npm run test → FAIL/);

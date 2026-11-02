@@ -27,6 +27,8 @@ assert.deepEqual(parseVerificationCriteria("prose only"), []);
 assert.match(buildCriteriaTask("# Plan\n1. Add widget"), /Do NOT implement, edit, or run anything/);
 assert.match(buildCriteriaTask("# Plan\n1. Add widget"), /# Plan/);
 assert.match(buildCriteriaTask("# Plan\n1. Add widget"), /at least one criterion per plan step/i);
+// Scope criteria are steered onto the one comparison the verifier is given.
+assert.match(buildCriteriaTask("# Plan"), /against that baseline diff, and never require comparing against another branch, tag, remote, or older commit/);
 assert.equal(buildCriteriaTask("# Plan\0\n1. Add widget"), buildCriteriaTask("# Plan\n1. Add widget"));
 assert.match(buildCriteriaRetryTask("task", 'bad """ output'), /bad '' output/);
 assert.equal(formatCriteriaMarkdown(parsed).split("\n")[0], "## Verification Criteria");

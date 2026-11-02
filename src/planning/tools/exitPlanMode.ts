@@ -4,6 +4,7 @@ import { Type } from "typebox";
 import { summarizePlanPromptName } from "../../config/planName.ts";
 import { buildImplementationKickoffMessage } from "../../moa/implementationRetry.ts";
 import { stripSynthSections } from "../../moa/verdicts.ts";
+import { resolveHeadCommit } from "../../moa/verifyGate.ts";
 import { FOLLOW_UP } from "../../shared/modelRefs.ts";
 import type { MfPlanInfo, PlanReviewDecision } from "../../moa/planInfo.ts";
 import { showPlanReview } from "../../ui/planReviewOverlay.ts";
@@ -91,12 +92,14 @@ export function registerExitPlanModeTool(pi: ExtensionAPI, host: ExitPlanModeHos
 						isError: true,
 					};
 				}
+				const baselineCommit = await resolveHeadCommit(ctx.cwd);
 				host.exitPlanMode(ctx);
 				host.setImplementationHandoff({
 					plan,
 					planFilePath: filePath,
 					repoPlanSlug: host.getPlanRepoSlug(),
 					model: ctx.model,
+					baselineCommit,
 					timestamp: Date.now(),
 				});
 				host.markImplementationPending();
@@ -145,12 +148,14 @@ export function registerExitPlanModeTool(pi: ExtensionAPI, host: ExitPlanModeHos
 				}
 				if (decision === "approve") {
 					if (ctx.mode !== "tui") host.saveApprovedPlanToRepo(ctx, currentPlan);
+					const baselineCommit = await resolveHeadCommit(ctx.cwd);
 					host.exitPlanMode(ctx);
 					host.setImplementationHandoff({
 						plan: currentPlan,
 						planFilePath: filePath,
 						repoPlanSlug: host.getPlanRepoSlug(),
 						model: ctx.model,
+						baselineCommit,
 						timestamp: Date.now(),
 					});
 					host.markImplementationPending();

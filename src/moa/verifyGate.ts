@@ -7,7 +7,9 @@
  * scripts in the parent process and hands the results to the verifier as
  * evidence. `captureImplementationDiff` likewise runs in the parent — never in
  * the read-only subprocess — so a git diff of what the implementer changed can
- * be attached to the verifier task.
+ * be attached to the verifier task. It diffs from the approval-time baseline
+ * commit (`resolveHeadCommit`, recorded on the handoff), so work the
+ * implementer committed is still visible to the verifier.
  *
  * The gate (`discoverVerifyScripts`/`runVerifyScript`) is ported nearly verbatim
  * from the sibling pi-topping-persona-audit's `src/verify.ts`, with a local
@@ -94,44 +96,110 @@ export async function runVerifyScript(cwd: string, script: string, signal?: Abor
 }
 
 const DIFF_MAX_BYTES = 64 * 1024;
+/** Diff flags that keep user git config (color, external diff drivers) out of the evidence. */
+const DIFF_FLAGS = ["--no-color", "--no-ext-diff"];
+
+const FULL_OID_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
+/** True for a full SHA-1 or SHA-256 commit id, the only form a handoff stores. */
+export function isFullCommitOid(value: unknown): value is string {
+	return typeof value === "string" && FULL_OID_RE.test(value);
+}
+
+async function runGit(cwd: string, args: string[]): Promise<string | null> {
+	try {
+		const { stdout } = await execFileAsync("git", args, {
+			cwd,
+			encoding: "utf-8",
+			maxBuffer: 16 * 1024 * 1024,
+			// A background read: skip the optional index refresh so a concurrent git
+			// command in the user's shell never trips over our index.lock.
+			env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+		});
+		return stdout;
+	} catch {
+		return null;
+	}
+}
 
 /**
- * Best-effort git diff of the current working tree against HEAD, for the
- * verifier task. Returns null outside a git repo. The diff includes any
- * pre-existing uncommitted edits, so the verifier task caveats it as a pointer
- * to what moved rather than proof of what this implementation changed.
+ * Full commit id of HEAD, recorded on the implementation handoff at approval
+ * so verification can diff everything that changed since — including commits.
+ * Undefined outside a git repo, on an unborn branch, or when git is missing.
  */
-export async function captureImplementationDiff(cwd: string): Promise<string | null> {
-	const run = async (args: string[]): Promise<string | null> => {
-		try {
-			const { stdout } = await execFileAsync("git", args, {
-				cwd,
-				encoding: "utf-8",
-				maxBuffer: 16 * 1024 * 1024,
-			});
-			return stdout;
-		} catch {
-			return null;
+export async function resolveHeadCommit(cwd: string): Promise<string | undefined> {
+	const oid = (await runGit(cwd, ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"]))?.trim();
+	return isFullCommitOid(oid) ? oid : undefined;
+}
+
+/**
+ * Keep whole per-file patches, smallest first, until the byte budget is spent,
+ * so one large generated file (a lockfile, a snapshot) cannot crowd every other
+ * file's patch out of the verifier task. Returns the omitted paths.
+ */
+function packPatch(patch: string, maxBytes: number): { text: string; omitted: string[] } {
+	const files = patch.split(/^(?=diff --git )/m).filter((chunk) => chunk.trim());
+	const bySize = files
+		.map((chunk, index) => ({ chunk, index, bytes: Buffer.byteLength(chunk, "utf-8") }))
+		.sort((a, b) => a.bytes - b.bytes);
+	const kept = new Set<number>();
+	const omitted: string[] = [];
+	let used = 0;
+	for (const file of bySize) {
+		if (used + file.bytes <= maxBytes) {
+			kept.add(file.index);
+			used += file.bytes;
+		} else {
+			omitted.push(file.chunk.match(/^diff --git "?a\/(.*?)"? "?b\//)?.[1] ?? "(unknown path)");
 		}
-	};
-
-	const stat = await run(["diff", "HEAD", "--stat"]);
-	if (stat === null) return null; // not a git repo (or git unavailable)
-
-	let full = (await run(["diff", "HEAD"])) ?? "";
-	let truncated = false;
-	if (Buffer.byteLength(full, "utf-8") > DIFF_MAX_BYTES) {
-		full = full.slice(0, DIFF_MAX_BYTES);
-		truncated = true;
 	}
+	// Restore git's path order for the kept patches.
+	return { text: files.filter((_, index) => kept.has(index)).join("").trim(), omitted };
+}
 
-	const untracked = await run(["ls-files", "--others", "--exclude-standard"]);
+/**
+ * Best-effort git evidence for the verifier task, diffed from the approval-time
+ * `baselineCommit` to the working tree so committed and uncommitted work both
+ * show. Without a usable baseline (an older handoff, or a commit that no longer
+ * exists) it falls back to HEAD and says so, because committed work is then
+ * invisible. Returns null outside a git repo. The diff includes any edits that
+ * predate approval, so the verifier task caveats it as a pointer to what moved
+ * rather than proof of what this implementation changed.
+ */
+export async function captureImplementationDiff(cwd: string, baselineCommit?: string): Promise<string | null> {
+	const head = await resolveHeadCommit(cwd);
+	if (!head) return null; // not a git repo, unborn branch, or git unavailable
+
+	const baselineUsable = isFullCommitOid(baselineCommit)
+		&& (await runGit(cwd, ["rev-parse", "--verify", "--quiet", `${baselineCommit}^{commit}`])) !== null;
+	const base = baselineUsable ? baselineCommit! : "HEAD";
 
 	const sections: string[] = [];
-	if (stat.trim()) sections.push(`Diffstat (git diff HEAD --stat):\n${stat.trim()}`);
-	if (untracked?.trim()) sections.push(`Untracked files:\n${untracked.trim()}`);
-	if (full.trim()) {
-		sections.push(`Diff (git diff HEAD)${truncated ? " — TRUNCATED to 64 KB" : ""}:\n${full.trim()}`);
+	if (baselineUsable) {
+		sections.push(`Comparison base: approval-time baseline commit ${base} (HEAD is now ${head}). Everything below covers commits made since approval as well as uncommitted edits, so a tracked file missing from the changed-file list is unchanged since the baseline.`);
+		const commits = await runGit(cwd, ["log", "--no-color", "--format=%H %s", `${base}..HEAD`]);
+		if (commits?.trim()) sections.push(`Commits since the baseline (git log ${base}..HEAD):\n${commits.trim()}`);
+	} else {
+		const reason = baselineCommit
+			? `the recorded baseline commit ${isFullCommitOid(baselineCommit) ? baselineCommit : "(malformed)"} is no longer in the repository`
+			: "no approval-time baseline commit was recorded";
+		sections.push(`Comparison base: HEAD (${head}) — ${reason}. Changes the implementer committed are NOT shown here, so an absent or clean diff does not mean nothing was implemented.`);
 	}
-	return sections.length > 0 ? sections.join("\n\n") : "(no changes detected against HEAD)";
+
+	const nameStatus = await runGit(cwd, ["diff", ...DIFF_FLAGS, "--name-status", base]);
+	if (nameStatus === null) return sections.join("\n\n");
+	if (nameStatus.trim()) sections.push(`Changed tracked files (git diff ${base} --name-status):\n${nameStatus.trim()}`);
+
+	const untracked = await runGit(cwd, ["ls-files", "--others", "--exclude-standard"]);
+	if (untracked?.trim()) sections.push(`Untracked files:\n${untracked.trim()}`);
+
+	const { text, omitted } = packPatch((await runGit(cwd, ["diff", ...DIFF_FLAGS, base])) ?? "", DIFF_MAX_BYTES);
+	if (text || omitted.length > 0) {
+		const omittedNote = omitted.length > 0
+			? ` — patches omitted to stay under 64 KB (they are still listed above; read the live files): ${omitted.join(", ")}`
+			: "";
+		sections.push(`Diff (git diff ${base})${omittedNote}:\n${text || "(every patch omitted for size)"}`);
+	}
+	if (!nameStatus.trim() && !untracked?.trim()) sections.push(`(no changes detected against ${baselineUsable ? "the baseline" : "HEAD"})`);
+	return sections.join("\n\n");
 }

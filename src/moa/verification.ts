@@ -179,7 +179,7 @@ export function buildVerifierTask(input: {
 	const report = implementerReport ? stripControlCharacters(implementerReport).trim() : "";
 	const reportSection = report || "(The implementer produced no final summary message.)";
 	const diffSection = diff && diff.trim()
-		? diff.trim()
+		? stripControlCharacters(diff).trim()
 		: "(No git diff available — not a git repository, or no changes detected.)";
 	const outputContract = safeCriteria?.length
 		? `## Required output format\n\nEmit exactly these sections at the end of your reply:\n\n## Criteria Verdicts\n${safeCriteria.map((criterion) => `- **${criterion.id}:** pass | fail | cannot-verify — <evidence: file:line or what is missing>`).join("\n")}\n(one bullet per supplied criterion; no IDs skipped)\n\n## Deviations\n- <anything implemented differently> (or "None.")\n\n## Verification Result\n**Verdict:** complete | partial | incomplete | cannot-verify\n**Summary:** <one paragraph>\n\n### Gaps\n- <unmet criterion> — <evidence>\n\nUse complete only when every criterion is pass and every provided check passed. Prefer cannot-verify over a guessed pass.`
@@ -198,7 +198,7 @@ export function buildVerifierTask(input: {
 		"---",
 		`## Implementer's self-report (UNTRUSTED CLAIM — not evidence)\n${reportSection}`,
 		"---",
-		`## Recent changes (git diff HEAD — may include pre-existing edits; attribute only plan-relevant changes)\n${diffSection}`,
+		`## Changes since implementation began (git evidence collected by the orchestrator — you cannot run git and do not need to; may include edits that predate approval, so attribute only plan-relevant changes)\n${diffSection}`,
 		"---",
 		`## Project verification script results (evidence)\n${gateSection}`,
 		"---",
@@ -560,7 +560,7 @@ export async function runImplementationVerification(
 	// and baking those into the tripwire baseline is what keeps them from
 	// tripping a false "verifier modified the working tree" alarm. The diff is
 	// captured before the gate so test artifacts do not pollute it.
-	const diff = await captureImplementationDiff(ctx.cwd);
+	const diff = await captureImplementationDiff(ctx.cwd, handoff.baselineCommit);
 	const scripts = await discoverVerifyScripts(ctx.cwd);
 	const scriptResults: VerifyResult[] = [];
 	if (scripts.length > 0) {

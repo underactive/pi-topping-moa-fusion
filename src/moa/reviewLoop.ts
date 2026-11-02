@@ -8,6 +8,7 @@ import { parseConflicts } from "./conflicts.ts";
 import type { ReviewLoopOptions } from "./runContext.ts";
 import type { MoaProposerPlan, PlanReviewDecision } from "./planInfo.ts";
 import { parseProposerVerdicts, stripSynthSections } from "./verdicts.ts";
+import { resolveHeadCommit } from "./verifyGate.ts";
 
 export const MAX_REVIEW_CHAT_ROUNDS = 5;
 
@@ -131,6 +132,7 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<"done">
 					`Switched to ${modelRefLabel(implementationSelection.ref)} for implementation.`,
 				);
 			}
+			const baselineCommit = await resolveHeadCommit(ctx.cwd);
 			host.exitPlanMode(ctx);
 			const filePath = getPlanFilePath();
 			const handoff: ImplementationHandoff = {
@@ -143,6 +145,7 @@ export async function runReviewLoop(options: ReviewLoopOptions): Promise<"done">
 				verifierThinking: roles?.verifierThinking,
 				verificationCriteria: generatedCriteria?.markdown,
 				verificationRepairs: 0,
+				baselineCommit,
 				timestamp: Date.now(),
 			};
 			host.setImplementationHandoff(handoff);

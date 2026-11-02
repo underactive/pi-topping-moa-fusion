@@ -17,6 +17,7 @@ import { showImplementingModelPicker } from "./ui/moaModelPicker.ts";
 import { showPlanReview } from "./ui/planReviewOverlay.ts";
 import { showMoaSetup } from "./ui/moaSetupOverlay.ts";
 import { runCriteriaGeneration } from "./moa/verificationCriteria.ts";
+import { resolveHeadCommit } from "./moa/verifyGate.ts";
 import { stripSynthSections } from "./moa/verdicts.ts";
 import { runInteractiveOpinion, type OpinionHost } from "./opinion/runOpinion.ts";
 import { runInteractiveDebate } from "./debate/runDebate.ts";
@@ -243,6 +244,9 @@ export default function mfPlanExtension(pi: ExtensionAPI): void {
 				verifierThinking: resolvedVerifierThinking,
 				verificationCriteria: resolvedCriteria,
 				verificationRepairs: handoff?.verificationRepairs ?? 0,
+				// Keep the original baseline when resuming, so commits from the earlier
+				// attempt stay in the verifier's diff.
+				baselineCommit: handoff?.baselineCommit ?? await resolveHeadCommit(ctx.cwd),
 				timestamp: Date.now(),
 			};
 			controller.setImplementationHandoff(updatedHandoff);

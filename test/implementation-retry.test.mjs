@@ -53,6 +53,7 @@ try {
 		verifierThinking: "medium",
 		verificationCriteria: "## Verification Criteria\n- **C1:** Field exists — src/foo.ts",
 		verificationRepairs: 0,
+		baselineCommit: "0123456789abcdef0123456789abcdef01234567",
 		timestamp: 1700000000000,
 	};
 	assert.deepEqual(validateImplementationHandoff(validHandoff), validHandoff);
@@ -79,6 +80,12 @@ try {
 	assert.equal(validateImplementationHandoff({ plan: "ok", planFilePath: "/a", timestamp: 1, verificationRepairs: -1 }), undefined);
 	assert.equal(validateImplementationHandoff({ plan: "ok", planFilePath: "/a", timestamp: 1, verificationRepairs: 1.5 }), undefined);
 	assert.equal(validateImplementationHandoff({ plan: "ok", planFilePath: "/a", timestamp: 1, verificationCriteria: 1 }), undefined);
+	// The baseline is only ever stored as a full commit id; anything else (a short
+	// id, a ref name, an option-looking token) rejects the restored handoff.
+	for (const baselineCommit of ["0123456", "HEAD", "--output=x", "0123456789ABCDEF0123456789ABCDEF01234567", 1]) {
+		assert.equal(validateImplementationHandoff({ plan: "ok", planFilePath: "/a", timestamp: 1, baselineCommit }), undefined);
+	}
+	assert.ok(validateImplementationHandoff({ plan: "ok", planFilePath: "/a", timestamp: 1, baselineCommit: "a".repeat(64) }));
 	assert.ok(validateImplementationHandoff({ plan: "ok", planFilePath: "/a", timestamp: 1, verifier: { provider: "anthropic", id: "claude-opus-4-6" }, verifierThinking: "low", verificationRepairs: 2 }));
 
 	// 3. resolveHandoffPlan tests
