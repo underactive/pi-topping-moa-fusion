@@ -129,6 +129,8 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 	let implementationRetryInFlight = false;
 	let workHolds = 0;
 	let workHoldGeneration = 0;
+	let userWaits = 0;
+	let userWaitGeneration = 0;
 	const omittedEntryIds = new Set<string>();
 	let lastImplementationStopReason: string | undefined;
 	// The implementer's final assistant text, captured while pending so the
@@ -169,7 +171,10 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 		const widget = runningProgressWidget ?? activeProgressWidget;
 		if (askUserQuestionTracker.isActive()) widget?.pauseElapsed();
 		else widget?.resumeElapsed();
-		if (lastFooterCtx) updateStatus(lastFooterCtx);
+		if (lastFooterCtx) {
+			updateStatus(lastFooterCtx);
+			syncProgramStatus(lastFooterCtx);
+		}
 	});
 	// Subscribe immediately so the blocked flag is live from extension load, not
 	// only after the first session_start (which the test harnesses never fire).
@@ -212,9 +217,10 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 	});
 	const footerState = (ctx: ExtensionContext): MoaFooterState => {
 		if (footerError) return "error";
-		// The one state inference cannot see: the questionnaire blocks the user
-		// from inside an active agent run, so isIdle() is false while waiting.
-		if (askUserQuestionTracker.isActive()) return "waiting";
+		// The states inference cannot see: the questionnaire and exit_plan_mode's
+		// plan review block the user from inside an active agent run, so isIdle()
+		// is false while waiting.
+		if (askUserQuestionTracker.isActive() || userWaits > 0) return "waiting";
 		if (!ctx.isIdle() || implementationPending || activeCancelSession?.run) return "working";
 		return "waiting";
 	};
@@ -226,6 +232,7 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 			piRunActive: !ctx.isIdle(),
 			inFlight,
 			engaged: inFlight || verificationInFlight || implementationRetryInFlight || runningProgressWidget !== undefined,
+			awaitingUser: askUserQuestionTracker.isActive() || userWaits > 0,
 			widget: widget ? { waiting: widget.isWaitingForUser(), phase: phase ? widget.phaseLabel(phase) : undefined } : undefined,
 			title: activeCancelSession?.title,
 		});
@@ -276,6 +283,22 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 			}
 		}, UI_TICK_MS);
 		footerTimer.unref();
+	};
+	/** Report the user as needed while `task` (a review overlay) waits on them, even inside a pi turn. */
+	const whileWaitingForUser = async <T>(ctx: ExtensionContext, task: () => Promise<T>): Promise<T> => {
+		const generation = userWaitGeneration;
+		const refresh = (): void => {
+			updateStatus(ctx);
+			syncProgramStatus(ctx);
+		};
+		userWaits++;
+		refresh();
+		try {
+			return await task();
+		} finally {
+			if (generation === userWaitGeneration) userWaits = Math.max(0, userWaits - 1);
+			refresh();
+		}
 	};
 	const getPlanModeTools = (activeToolNames: string[]): string[] => {
 		const filtered = activeToolNames.filter((name) => PLAN_MODE_READ_ONLY_TOOLS.has(name));
@@ -566,6 +589,7 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 				if (generation === workHoldGeneration) workHolds = Math.max(0, workHolds - 1);
 			};
 		},
+		whileWaitingForUser,
 		getActiveObserveSession: () => activeObserveSession,
 		getLastReentryState: () => lastReentryState,
 		clearActiveRunMoaInfo: () => { activeRunMoaInfo = undefined; persistState(); },
@@ -830,6 +854,8 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 			implementationRetryInFlight = false;
 			workHolds = 0;
 			workHoldGeneration++;
+			userWaits = 0;
+			userWaitGeneration++;
 			programStatus.reset();
 			omittedEntryIds.clear();
 			footerError = undefined;
@@ -897,6 +923,8 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 			implementationRetryInFlight = false;
 			workHolds = 0;
 			workHoldGeneration++;
+			userWaits = 0;
+			userWaitGeneration++;
 			programStatus.reset();
 			programStatus.detach();
 			omittedEntryIds.clear();

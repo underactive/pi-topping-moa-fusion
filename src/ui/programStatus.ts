@@ -52,6 +52,8 @@ export interface MoaActivity {
 	piRunActive: boolean;
 	inFlight: boolean;
 	engaged: boolean;
+	/** A questionnaire or plan review is waiting for the user, even inside a pi turn. */
+	awaitingUser?: boolean;
 	widget?: { waiting: boolean; phase?: string };
 	title?: string;
 }
@@ -64,6 +66,9 @@ export type MoaProgramStatus =
 
 /** Resolve which reporter owns the terminal status for the current MoA state. */
 export function deriveMoaProgramStatus(activity: MoaActivity): MoaProgramStatus {
+	if (activity.awaitingUser) {
+		return { owner: "moa", status: { state: "blocked", kind: "question", message: "MoA Fusion is waiting for you" } };
+	}
 	if (activity.piRunActive) return { owner: "pi" };
 	if (activity.inFlight) {
 		return {
@@ -101,6 +106,7 @@ export class ProgramStatusBridge {
 	private readonly piReportSettleMs: number;
 	private sink: ProgramStatusSink | undefined;
 	private lastKey: string | undefined;
+	private lastStatus: ProgramStatus | undefined;
 	private lastWriteAt: number | undefined;
 	private owned = false;
 	private restingSince: number | undefined;
@@ -124,6 +130,7 @@ export class ProgramStatusBridge {
 	/** Forget MoA ownership without writing; pi clears status when its terminal stops. */
 	reset(): void {
 		this.lastKey = undefined;
+		this.lastStatus = undefined;
 		this.lastWriteAt = undefined;
 		this.owned = false;
 		this.restingSince = undefined;
@@ -132,6 +139,7 @@ export class ProgramStatusBridge {
 
 	notePiReport(now = Date.now()): void {
 		this.lastKey = undefined;
+		this.lastStatus = undefined;
 		this.piReportedAt = now;
 	}
 
@@ -139,9 +147,15 @@ export class ProgramStatusBridge {
 		if (!this.sink) return;
 
 		if (desired.owner === "pi") {
+			// Clear a MoA Blocked report now rather than waiting for pi's next message/settle report.
+			const restoreWorking = this.owned && this.lastStatus?.state === "blocked";
 			this.owned = false;
 			this.restingSince = undefined;
 			this.lastKey = undefined;
+			if (restoreWorking) {
+				const status: ProgramStatus = { state: "working", app: PROGRAM_STATUS_APP };
+				this.write(status, JSON.stringify(status), now);
+			}
 			return;
 		}
 		if (desired.owner === "yield") {
@@ -180,6 +194,7 @@ export class ProgramStatusBridge {
 		try {
 			this.sink?.setProgramStatus(status);
 			this.lastKey = key;
+			this.lastStatus = status;
 			this.lastWriteAt = now;
 		} catch {
 			// A stale or unsupported terminal writer must not interrupt MoA work.

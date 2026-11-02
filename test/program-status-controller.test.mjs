@@ -20,6 +20,8 @@ const { createPlanModeController } = await import("../src/planning/planMode.ts")
 const { ProgramStatusBridge } = await import("../src/ui/programStatus.ts");
 const { MoaProgressWidget } = await import("../src/ui/moaProgressWidget.ts");
 const { CancelRun } = await import("../src/runtime/cancelRun.ts");
+const { registerExitPlanModeTool } = await import("../src/planning/tools/exitPlanMode.ts");
+const { writePlan } = await import("../src/planning/planFile.ts");
 
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
 const tempRoot = mkdtempSync(path.join(tmpdir(), "moa-program-status-controller-test-"));
@@ -27,7 +29,12 @@ process.env.PI_CODING_AGENT_DIR = path.join(tempRoot, "agent");
 
 function makePi() {
 	let activeTools = ["read", "write"];
+	const eventHandlers = new Map();
+	const tools = new Map();
 	return {
+		tools,
+		registerTool: (tool) => tools.set(tool.name, tool),
+		sendUserMessage: () => {},
 		getThinkingLevel: () => "medium",
 		getAllTools: () => [{ name: "read" }, { name: "write" }],
 		getActiveTools: () => activeTools,
@@ -35,7 +42,10 @@ function makePi() {
 		appendEntry: () => {},
 		getFlag: () => false,
 		getSessionName: () => "Status test session",
-		events: { on: () => () => {} },
+		events: {
+			on: (name, handler) => { eventHandlers.set(name, handler); return () => eventHandlers.delete(name); },
+			emit: (name, payload) => eventHandlers.get(name)?.(payload),
+		},
 	};
 }
 
@@ -69,8 +79,9 @@ try {
 	const reports = [];
 	const idle = { value: true };
 	const ctx = makeContext({ reports, idle });
-	const controller = createPlanModeController(makePi(), {
-		programStatus: new ProgramStatusBridge({ restingGraceMs: 0 }),
+	const pi = makePi();
+	const controller = createPlanModeController(pi, {
+		programStatus: new ProgramStatusBridge({ restingGraceMs: 0, piReportSettleMs: 0 }),
 	});
 
 	try {
@@ -98,6 +109,14 @@ try {
 		assert.equal(reports.at(-1)?.state, "done", "clearing the run reports finished");
 
 		idle.value = false;
+		pi.events.emit("rpiv:ask-user:blocked", { active: true });
+		await waitForTick();
+		assert.equal(controller.isAskUserQuestionActive(), true);
+		assert.equal(reports.at(-1)?.state, "blocked", "a pending questionnaire overrides pi's active-turn status");
+
+		pi.events.emit("rpiv:ask-user:blocked", { active: false });
+		assert.equal(controller.isAskUserQuestionActive(), false, "answering the questionnaire releases the attention override");
+		assert.equal(reports.at(-1)?.state, "working", "answering clears Blocked immediately while pi resumes");
 		controller.markImplementationPending(ctx);
 		const beforePiTurn = reports.length;
 		await waitForTick();
@@ -107,6 +126,32 @@ try {
 		controller.onAgentSettled({ type: "agent_settled", aborted: false }, ctx);
 		await waitForTick();
 		assert.equal(reports.length, beforePiTurn, "pi's settled report is not replaced when no MoA follow-up runs");
+
+		// exit_plan_mode opens the Proposed Plan overlay inside the model's pi turn.
+		registerExitPlanModeTool(pi, controller);
+		await controller.enterFromTool(ctx, undefined);
+		controller.setPlanRepoSlug("status-test-plan");
+		writePlan("# Plan\n\n1. Do the thing.\n");
+		let answerReview;
+		ctx.ui.custom = () => new Promise((resolve) => { answerReview = resolve; });
+		idle.value = false;
+		const exitCall = pi.tools.get("exit_plan_mode").execute("exit", {}, undefined, undefined, ctx);
+		await waitForTick();
+		assert.equal(typeof answerReview, "function", "exit_plan_mode opens the plan review overlay");
+		assert.deepEqual(
+			reports.at(-1),
+			{ state: "blocked", kind: "question", message: "MoA Fusion is waiting for you", app: "pi" },
+			"the Proposed Plan overlay reports Blocked during exit_plan_mode's pi turn",
+		);
+		answerReview("keep");
+		const exitResult = await exitCall;
+		assert.equal(exitResult.structuredContent?.status, "keep_planning");
+		assert.equal(reports.at(-1)?.state, "working", "answering the plan review hands Working back to pi's turn");
+		await waitForTick();
+		assert.equal(reports.at(-1)?.state, "working", "pi keeps status ownership after the plan review closes");
+		delete ctx.ui.custom;
+		idle.value = true;
+		controller.onAgentSettled({ type: "agent_settled", aborted: false }, ctx);
 
 		const release = controller.holdWork();
 		await waitForTick();

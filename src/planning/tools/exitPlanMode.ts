@@ -20,6 +20,8 @@ export interface ExitPlanModeHost {
 	isEnabled(): boolean;
 	/** True while an ask_user_question questionnaire is waiting for the user. */
 	isAskUserQuestionActive(): boolean;
+	/** Report the user as needed while `task` waits on them; this tool runs inside a pi turn. */
+	whileWaitingForUser<T>(ctx: ExtensionContext, task: () => Promise<T>): Promise<T>;
 	exitPlanMode(ctx: ExtensionContext): void;
 	getPlanRepoSlug(): string | undefined;
 	setPlanRepoSlug(slug: string): void;
@@ -130,7 +132,7 @@ export function registerExitPlanModeTool(pi: ExtensionAPI, host: ExitPlanModeHos
 			while (true) {
 				let decision: PlanReviewDecision;
 				if (ctx.mode === "tui") {
-					decision = await showPlanReview(ctx, currentPlan, host.getActiveRunMoaInfo(), host.getPlanRepoSlug());
+					decision = await host.whileWaitingForUser(ctx, () => showPlanReview(ctx, currentPlan, host.getActiveRunMoaInfo(), host.getPlanRepoSlug()));
 				} else {
 					const choice = await ctx.ui.select("Exit plan mode?", ["Approve — start implementing", "Keep planning", "Edit plan"]);
 					decision = choice?.startsWith("Approve") ? "approve" : choice?.startsWith("Edit") ? "edit" : "keep";

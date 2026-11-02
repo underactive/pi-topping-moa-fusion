@@ -158,7 +158,7 @@ export default function mfPlanExtension(pi: ExtensionAPI): void {
 				let approved = false;
 				if (ctx.mode === "tui") {
 					while (true) {
-						const decision = await showPlanReview(ctx, diskPlan, undefined, chosenFile.slug, false);
+						const decision = await controller.whileWaitingForUser(ctx, () => showPlanReview(ctx, diskPlan, undefined, chosenFile.slug, false));
 						if (decision === "edit") {
 							const edited = await ctx.ui.editor("Edit Plan", diskPlan);
 							if (edited?.trim()) diskPlan = stripSynthSections(edited.trim());

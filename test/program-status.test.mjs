@@ -25,6 +25,21 @@ const moa = (status) => ({ owner: "moa", status });
 
 assert.deepEqual(deriveMoaProgramStatus(makeActivity({ piRunActive: true, engaged: true })), { owner: "pi" });
 assert.deepEqual(
+	deriveMoaProgramStatus(makeActivity({ piRunActive: true, awaitingUser: false })),
+	{ owner: "pi" },
+	"pi retains status ownership when nothing waits for the user",
+);
+assert.deepEqual(
+	deriveMoaProgramStatus(makeActivity({ piRunActive: true, inFlight: true, awaitingUser: true })),
+	moa({ state: "blocked", kind: "question", message: "MoA Fusion is waiting for you" }),
+	"a questionnaire or plan review waiting for the user takes precedence over an active pi turn",
+);
+assert.deepEqual(
+	deriveMoaProgramStatus(makeActivity({ awaitingUser: true })),
+	moa({ state: "blocked", kind: "question", message: "MoA Fusion is waiting for you" }),
+	"a user wait reports Blocked even without other MoA activity",
+);
+assert.deepEqual(
 	deriveMoaProgramStatus(makeActivity({
 		inFlight: true,
 		engaged: true,
@@ -101,6 +116,17 @@ neverOwnedBridge.attach({ setProgramStatus: (status) => neverOwned.push(status) 
 neverOwnedBridge.sync({ owner: "none" }, undefined, 0);
 assert.deepEqual(neverOwned, [], "a bridge that never owned status does not report done");
 
+const resumedReports = [];
+const resumedBridge = new ProgramStatusBridge();
+resumedBridge.attach({ setProgramStatus: (status) => resumedReports.push(status) });
+resumedBridge.sync(moa({ state: "blocked", kind: "question", message: "Waiting" }), undefined, 0);
+resumedBridge.sync({ owner: "pi" }, undefined, 1);
+assert.deepEqual(
+	resumedReports.at(-1),
+	{ state: "working", app: "pi" },
+	"returning to an active pi turn clears the bridge's blocked status immediately",
+);
+
 const piTakesOver = [];
 const takeoverBridge = new ProgramStatusBridge({ restingGraceMs: 0 });
 takeoverBridge.attach({ setProgramStatus: (status) => piTakesOver.push(status) });
@@ -108,6 +134,7 @@ takeoverBridge.sync(desired, undefined, 0);
 takeoverBridge.sync({ owner: "pi" }, undefined, 1);
 takeoverBridge.sync({ owner: "none" }, undefined, 2);
 assert.equal(piTakesOver.some((status) => status.state === "done"), false, "pi taking over releases MoA ownership");
+assert.equal(piTakesOver.length, 1, "a normal Working handoff does not duplicate pi's status");
 
 const yielded = [];
 const yieldingBridge = new ProgramStatusBridge({ restingGraceMs: 0 });
