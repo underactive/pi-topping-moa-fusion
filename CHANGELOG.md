@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.6.0]
+
 ### Added
 
 - A **decision classifier**, configured in `/mf-plan-settings` under a new *decision classifier* section. The Jev classifier model pi serves (the one `pi-topping-routesense` routes with) rates each submitted plan request SIMPLE, MEDIUM, COMPLEX or REASONING, and the MoA Fusion Pre-flight opens with the saved roster mapped to that tier already applied, with a note row under the title saying which roster and why; every slot stays editable and clearable, and a complete suggestion lands the cursor on Start fan-out. The same classifier rates each synthesizer conflict material or detail: details take the synthesizer's recommendation, are listed under an *Auto-reconciled* heading on the review overlay's Submit tab, and are fed back to the synthesizer as accepted without user review; a round whose conflicts are all details skips the overlay with a notification. The feature is off by default. Off, no credentialed classifier, a pi without classifier models, a timeout, or any classifier error leaves the pre-flight and the conflict overlay exactly as they were.
