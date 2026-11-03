@@ -29,7 +29,7 @@ export interface InteractivePlanModeHost {
 	saveSubmittedPlanPrompt(ctx: ExtensionContext, prompt: string): Promise<void>;
 	clearActiveRunMoaInfo(): void;
 	setActiveRunMoaInfo(info: MfPlanInfo | undefined): void;
-	applyImplementingSelection(ctx: ExtensionContext, selection: { ref: ModelRef; thinking: ThinkingLevel }, notice: string): Promise<void>;
+	applyImplementingSelection(ctx: ExtensionContext, selection: { ref: ModelRef; thinking: ThinkingLevel }, notice: string): Promise<boolean>;
 	moaRunHost: MoaRunHost;
 }
 

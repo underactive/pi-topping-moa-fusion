@@ -2,6 +2,14 @@
 
 ## [Unreleased]
 
+### Added
+
+- The verification repair dialog offers *Send verifier findings to a different model* in the TUI, after *Send verifier findings to the implementer*. It opens the implementing model/thinking picker, switches the session to the pick, saves it as the default implementer, shows it in the table's Implement band and row, and sends the repair round to it with a note about the switch. It uses one repair round, like the plain send. Cancelling the picker, or picking a model pi cannot switch to (not in the registry, or no API key), reopens the dialog without using a round.
+
+### Changed
+
+- `applyImplementingSelection`, and the `MoaRunHost` and `InteractivePlanModeHost` methods of the same name, now resolve to whether the session model switched. Existing callers ignore the result.
+
 ## [0.6.0]
 
 ### Added

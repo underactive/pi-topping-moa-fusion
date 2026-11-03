@@ -103,16 +103,16 @@ export async function applyImplementingSelection(
 	ctx: ExtensionContext,
 	selection: { ref: ModelRef; thinking: ThinkingLevel },
 	successNotice: string,
-): Promise<void> {
+): Promise<boolean> {
 	const model = ctx.modelRegistry.find(selection.ref.provider, selection.ref.id);
 	if (!model) {
 		ctx.ui.notify(`Model ${modelRefLabel(selection.ref)} not in registry; keeping current model.`, "warning");
-		return;
+		return false;
 	}
 	const ok = await pi.setModel(model);
 	if (!ok) {
 		ctx.ui.notify(`No API key for ${modelRefLabel(selection.ref)}; keeping current model.`, "warning");
-		return;
+		return false;
 	}
 	const saved = updateMoaConfig((settings) => ({
 		...settings,
@@ -122,4 +122,5 @@ export async function applyImplementingSelection(
 	if (!saved.ok) ctx.ui.notify(moaSaveFailureMessage(saved), "warning");
 	pi.setThinkingLevel(selection.thinking);
 	ctx.ui.notify(successNotice);
+	return true;
 }

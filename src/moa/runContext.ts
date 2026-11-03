@@ -24,7 +24,7 @@ export interface MoaRunHost {
 		ctx: ExtensionContext,
 		selection: { ref: ModelRef; thinking: ThinkingLevel },
 		successNotice: string,
-	): Promise<void>;
+	): Promise<boolean>;
 	exitPlanMode(ctx: ExtensionContext): void;
 	saveApprovedPlanToRepo(ctx: ExtensionContext, plan: string): void;
 	getImplementationHandoff(): ImplementationHandoff | undefined;

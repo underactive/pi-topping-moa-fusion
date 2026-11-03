@@ -13,9 +13,9 @@
  * A `complete` verdict with a clean script gate ends the phase. Anything less
  * offers the user a bounded repair round (up to the `maxVerificationRepairs`
  * setting, default 2; 0 disables the offer): the verifier's gaps and failing
- * checks are shown inline in the repair/accept dialog and sent back to the same
- * in-session implementer via the existing kickoff machinery. The result is then
- * verified again. "Accept implementation as-is" is always available.
+ * checks are shown inline in the repair/accept dialog and sent back to the
+ * in-session implementer, or, in the TUI, to a newly picked implementing model,
+ * via the existing kickoff machinery. The result is then verified again. "Accept implementation as-is" is always available.
  *
  * Once that budget is spent (or when it is zero, or no UI can offer the choice),
  * the phase writes a `<slug>__verification-handoff.md` next to the plan holding
@@ -38,6 +38,7 @@ import { runSingleAgent } from "../runtime/runner.ts";
 import { stripControlCharacters } from "../shared/controlChars.ts";
 import { modelRefLabel, TRIGGER_TURN } from "../shared/modelRefs.ts";
 import { activityLoopCount } from "../ui/agentStatus.ts";
+import { showImplementingModelPicker } from "../ui/moaModelPicker.ts";
 import { showVerificationFindings } from "../ui/verificationFindingsOverlay.ts";
 import {
 	buildImplementationKickoffMessage,
@@ -441,14 +442,19 @@ function buildRepairNote(parsed: VerificationVerdict, failedScripts: VerifyResul
  *
  * "View full findings" is non-terminal: it opens the read-only findings popup
  * and then reopens the same selector, without consuming a repair round, sending
- * a message, mutating handoff state, or finishing verification. Only "Send
- * verifier findings to the implementer" (repair) and "Accept implementation
- * as-is" (also the selector-cancellation fallthrough) end the decision.
+ * a message, mutating handoff state, or finishing verification. "Send verifier
+ * findings to the implementer" (repair) and "Accept implementation as-is" (also
+ * the selector-cancellation fallthrough) end the decision.
  *
- * The findings popup needs a TUI overlay surface, so "View full findings" is
- * offered only when `isTui` is set. Outside the TUI (e.g. an RPC UI, which still
- * reports `hasUI`), the original two choices are shown, avoiding a third option
- * whose popup would immediately return with nothing to display.
+ * "Send verifier findings to a different model" opens the implementing
+ * model/thinking picker and, once the session has switched, starts a normal
+ * repair round on the new model (same budget). A cancelled picker or a failed
+ * switch is non-terminal, like "View full findings".
+ *
+ * The findings popup and the model picker both need a TUI overlay surface, so
+ * the four choices are offered only when `isTui` is set. Outside the TUI (e.g.
+ * an RPC UI, which still reports `hasUI`), the original two choices are shown,
+ * avoiding options whose overlays would immediately return with nothing shown.
  */
 export async function runVerificationDecision(deps: {
 	ctx: ExtensionContext;
@@ -468,13 +474,30 @@ export async function runVerificationDecision(deps: {
 	finish: (state: "done" | "error" | "cancelled") => void;
 	/** Overridable in tests; defaults to the real read-only overlay. */
 	showFindings?: (ctx: ExtensionContext, findingsMarkdown: string) => Promise<void>;
+	/** Overridable in tests; defaults to the real implementing model/thinking picker. */
+	pickImplementer?: typeof showImplementingModelPicker;
 }): Promise<void> {
 	const { ctx, host, handoff, parsed, scriptResults, failedScripts, plan, report, reportPath, repairsUsed, isTui, widget, finish } = deps;
 	const showFindings = deps.showFindings ?? showVerificationFindings;
+	const pickImplementer = deps.pickImplementer ?? showImplementingModelPicker;
 	const promptWidth = Math.max(20, (process.stdout.columns ?? 80) - SELECTOR_TITLE_WIDTH_RESERVE);
 	const options = isTui
-		? ["View full findings", "Send verifier findings to the implementer", "Accept implementation as-is"]
+		? ["View full findings", "Send verifier findings to the implementer", "Send verifier findings to a different model", "Accept implementation as-is"]
 		: ["Send verifier findings to the implementer", "Accept implementation as-is"];
+	const repairNote = buildRepairNote(parsed, failedScripts);
+	// Both repair choices funnel through here so they cannot drift: record the
+	// handoff first (a rebuilt table reads its model), reactivate the Implement
+	// row, and leave the table mounted; the next settled turn re-enters this flow.
+	const startRepair = async (next: ImplementationHandoff, note = repairNote): Promise<void> => {
+		host.setImplementationHandoff(next);
+		widget?.settleRoleRow("Verify", "done");
+		if (next.model) widget?.switchToImplementing(next.model, "addressing verifier findings", next.thinking);
+		host.markImplementationPending(ctx);
+		await host.pi.sendUserMessage(
+			buildImplementationKickoffMessage(plan, next.planFilePath, note),
+			TRIGGER_TURN,
+		);
+	};
 	while (true) {
 		const selectDecision = () => ctx.ui.select(
 			buildVerificationDecisionPrompt(parsed, scriptResults, reportPath, promptWidth),
@@ -486,21 +509,21 @@ export async function runVerificationDecision(deps: {
 			continue;
 		}
 		if (choice === "Send verifier findings to the implementer") {
-			const updated: ImplementationHandoff = {
-				...handoff,
-				verificationRepairs: repairsUsed + 1,
-				timestamp: Date.now(),
-			};
-			host.setImplementationHandoff(updated);
-			// Reactivate the Implement row for the repair round and leave the table
-			// mounted; the next settled turn re-enters this verification flow.
-			widget?.settleRoleRow("Verify", "done");
-			if (handoff.model) widget?.switchToImplementing(handoff.model, "addressing verifier findings", handoff.thinking);
-			host.markImplementationPending(ctx);
-			const repairNote = buildRepairNote(parsed, failedScripts);
-			await host.pi.sendUserMessage(
-				buildImplementationKickoffMessage(plan, handoff.planFilePath, repairNote),
-				TRIGGER_TURN,
+			await startRepair({ ...handoff, verificationRepairs: repairsUsed + 1, timestamp: Date.now() });
+			return;
+		}
+		if (choice === "Send verifier findings to a different model") {
+			const pick = () => pickImplementer(ctx, host.currentThinkingLevel(), "Verifier findings — choose the implementing model");
+			const selection = await (widget?.whileWaitingForUser?.(pick) ?? pick());
+			// A cancelled picker, or a model pi could not switch to (already
+			// notified), reopens the same choices without consuming a repair round.
+			if (!selection) continue;
+			if (!await host.applyImplementingSelection(ctx, selection, `Switched to ${modelRefLabel(selection.ref)} for implementation.`)) continue;
+			const phaseModels = widget?.phaseModels();
+			if (phaseModels) widget?.setPhaseModels({ ...phaseModels, Implement: selection.ref });
+			await startRepair(
+				{ ...handoff, model: selection.ref, thinking: selection.thinking, verificationRepairs: repairsUsed + 1, timestamp: Date.now() },
+				`Switched implementation model to ${modelRefLabel(selection.ref)}. Earlier turns in this session came from the previous implementer; treat the working tree as the current state.\n\n${repairNote}`,
 			);
 			return;
 		}

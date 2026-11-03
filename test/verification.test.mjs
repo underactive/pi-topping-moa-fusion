@@ -318,7 +318,7 @@ None.
 	assert.match(source, /updateRoleUsage\(\s*"Verify"/);
 	assert.match(source, /updateRoleActivity\("Verify"/);
 	assert.match(source, /updateRoleOutput\("Verify"/);
-	assert.match(source, /switchToImplementing\(handoff\.model, "addressing verifier findings", handoff\.thinking\)/, "a repair round reactivates the Implement row under the implementer's level");
+	assert.match(source, /switchToImplementing\(next\.model, "addressing verifier findings", next\.thinking\)/, "a repair round reactivates the Implement row under the implementer's level");
 	assert.match(source, /host\.stopActiveProgressWidget\(\)/, "terminal outcomes dispose the table");
 	assert.doesNotMatch(source, /getSynthesizerStatus|updateSynthesizer/, "no synthesizer-named shims remain");
 	assert.match(source, /Reply with the single word ok/, "the verifier has a cheap liveness preflight");
@@ -334,7 +334,12 @@ None.
 		/const maxRepairs = config\.maxVerificationRepairs;[\s\S]*?if \(ctx\.hasUI && maxRepairs > 0 && repairsUsed < maxRepairs\) \{[\s\S]*?await runVerificationDecision\(\{/,
 		"the repair-eligible branch delegates to the decision loop using settings",
 	);
-	assert.match(source, /\["View full findings", "Send verifier findings to the implementer", "Accept implementation as-is"\]/, "the TUI decision offers viewing alongside repair and accept");
+	assert.match(source, /\["View full findings", "Send verifier findings to the implementer", "Send verifier findings to a different model", "Accept implementation as-is"\]/, "the TUI decision offers viewing, both repair targets, and accept");
+	// Repairing on a different model goes through the real implementing picker,
+	// paused out of the run's elapsed time, and a failed switch is non-terminal.
+	assert.match(source, /pickImplementer = deps\.pickImplementer \?\? showImplementingModelPicker/, "the default picker is the implementing model/thinking picker");
+	assert.match(source, /widget\?\.whileWaitingForUser\?\.\(pick\) \?\? pick\(\)/, "time spent in the picker is not charged to the run");
+	assert.match(source, /if \(!await host\.applyImplementingSelection\([\s\S]*?\)\) continue;/, "a model pi cannot switch to reopens the choices");
 	// The viewer needs an overlay surface, so it is gated to the TUI; a non-TUI UI
 	// (RPC still reports hasUI) keeps the original two choices.
 	assert.match(source, /const options = isTui\s*\?[\s\S]*?\["Send verifier findings to the implementer", "Accept implementation as-is"\]/, "non-TUI keeps the original two choices");
@@ -384,9 +389,13 @@ None.
 // closing it returns to the same choices without consuming a repair round,
 // mutating handoff state, sending a message, or finishing verification.
 {
-	function makeDecisionHarness(choices, { isTui = true } = {}) {
+	function makeDecisionHarness(choices, { isTui = true, picks = [], switchOk = true } = {}) {
 		const queue = [...choices];
+		const pickQueue = [...picks];
 		const events = {
+			picks: 0,
+			pickTitles: [],
+			applied: [],
 			selects: 0,
 			optionsSeen: [],
 			findings: 0,
@@ -414,8 +423,12 @@ None.
 		const widget = {
 			settleRoleRow: (role, state) => events.widget.push(["settleRoleRow", role, state]),
 			switchToImplementing: (ref, status, thinking) => events.widget.push(["switchToImplementing", ref, status, thinking]),
+			phaseModels: () => ({ Implement: { provider: "test", id: "impl" }, Verify: { provider: "test", id: "verifier" } }),
+			setPhaseModels: (m) => events.widget.push(["setPhaseModels", m]),
 		};
 		const host = {
+			currentThinkingLevel: () => "medium",
+			applyImplementingSelection: async (_ctx, s) => { events.applied.push(s); return switchOk; },
 			setImplementationHandoff: (h) => events.handoffs.push(h),
 			markImplementationPending: () => { events.pending++; },
 			noteRunError: () => {},
@@ -454,19 +467,100 @@ None.
 					finished: events.finished.length,
 				});
 			},
+			pickImplementer: async (_ctx, _thinking, title) => {
+				events.picks++;
+				events.pickTitles.push(title);
+				return pickQueue.shift();
+			},
 		};
 		return { deps, events };
 	}
 
-	// The three choices appear in the requested order.
+	const TUI_OPTIONS = [
+		"View full findings",
+		"Send verifier findings to the implementer",
+		"Send verifier findings to a different model",
+		"Accept implementation as-is",
+	];
+	const OTHER = { provider: "test", id: "other-impl" };
+
+	// The four choices appear in the requested order.
 	{
 		const { deps, events } = makeDecisionHarness(["Accept implementation as-is"]);
 		await runVerificationDecision(deps);
-		assert.deepEqual(events.optionsSeen[0], [
-			"View full findings",
-			"Send verifier findings to the implementer",
-			"Accept implementation as-is",
-		]);
+		assert.deepEqual(events.optionsSeen[0], TUI_OPTIONS);
+	}
+
+	// different model → pick → switch → one repair round on the new model.
+	{
+		const selection = { ref: OTHER, thinking: "low" };
+		const { deps, events } = makeDecisionHarness(["Send verifier findings to a different model"], { picks: [selection] });
+		await runVerificationDecision(deps);
+		assert.equal(events.picks, 1, "the implementing picker opens once");
+		assert.deepEqual(events.applied, [selection], "the pick is applied to the session");
+		assert.equal(events.handoffs.length, 1, "the switch records one handoff");
+		assert.deepEqual(events.handoffs[0].model, OTHER, "the handoff carries the new implementer");
+		assert.equal(events.handoffs[0].thinking, "low", "and its thinking level");
+		assert.equal(events.handoffs[0].verificationRepairs, 1, "a switched repair consumes exactly one round");
+		assert.equal(events.handoffs[0].planFilePath, deps.handoff.planFilePath, "the plan file is kept");
+		assert.equal(events.pending, 1);
+		assert.equal(events.sent.length, 1, "one repair kickoff is sent");
+		assert.ok(events.sent[0].includes("1. Do the thing."), "the kickoff carries the approved plan");
+		assert.ok(events.sent[0].includes("Switched implementation model to test/other-impl"), "the kickoff notes the model switch");
+		const band = events.widget.find((e) => e[0] === "setPhaseModels");
+		assert.ok(band, "the phase band is updated");
+		assert.deepEqual(band[1].Implement, OTHER, "the band's Implement cell shows the new model");
+		assert.deepEqual(band[1].Verify, { provider: "test", id: "verifier" }, "other band cells are kept");
+		assert.deepEqual(events.widget.at(-1), ["switchToImplementing", OTHER, "addressing verifier findings", "low"], "the Implement row reactivates under the new model");
+		assert.deepEqual(events.finished, [], "a repair round does not finish verification");
+	}
+
+	// A cancelled picker reopens the same choices without consuming a round.
+	{
+		const { deps, events } = makeDecisionHarness(
+			["Send verifier findings to a different model", "Accept implementation as-is"],
+			{ picks: [undefined] },
+		);
+		await runVerificationDecision(deps);
+		assert.equal(events.selects, 2, "the selector reopens after a cancelled picker");
+		assert.deepEqual(events.optionsSeen[1], TUI_OPTIONS);
+		assert.equal(events.applied.length, 0, "nothing is applied on cancel");
+		assert.equal(events.handoffs.length, 0);
+		assert.equal(events.pending, 0);
+		assert.equal(events.sent.length, 0);
+		assert.deepEqual(events.finished, ["done"]);
+	}
+
+	// A failed switch reopens the choices; a plain Send then repairs on the
+	// original implementer, and only that Send consumes a round.
+	{
+		const { deps, events } = makeDecisionHarness(
+			["Send verifier findings to a different model", "Send verifier findings to the implementer"],
+			{ picks: [{ ref: OTHER, thinking: "low" }], switchOk: false },
+		);
+		await runVerificationDecision(deps);
+		assert.equal(events.applied.length, 1, "the switch was attempted");
+		assert.equal(events.selects, 2, "the selector reopens after a failed switch");
+		assert.ok(!events.widget.some((e) => e[0] === "setPhaseModels"), "a failed switch leaves the band alone");
+		assert.equal(events.handoffs.length, 1);
+		assert.deepEqual(events.handoffs[0].model, deps.handoff.model, "the original implementer is kept");
+		assert.equal(events.handoffs[0].thinking, "high");
+		assert.equal(events.handoffs[0].verificationRepairs, 1, "only the plain Send consumed a round");
+		assert.deepEqual(events.widget.at(-1), ["switchToImplementing", deps.handoff.model, "addressing verifier findings", "high"]);
+		assert.equal(events.sent.length, 1);
+		assert.ok(!events.sent[0].includes("Switched implementation model"), "the plain repair has no switch note");
+	}
+
+	// A failed switch followed by accept finishes without any repair.
+	{
+		const { deps, events } = makeDecisionHarness(
+			["Send verifier findings to a different model", "Accept implementation as-is"],
+			{ picks: [{ ref: OTHER, thinking: "low" }], switchOk: false },
+		);
+		await runVerificationDecision(deps);
+		assert.equal(events.handoffs.length, 0);
+		assert.equal(events.sent.length, 0);
+		assert.deepEqual(events.finished, ["done"]);
 	}
 
 	// view → close → view → close → repair.
@@ -530,6 +624,7 @@ None.
 			"Accept implementation as-is",
 		], "outside the TUI the viewer option is omitted");
 		assert.equal(events.findings, 0, "no popup is opened outside the TUI");
+		assert.equal(events.picks, 0, "no picker is opened outside the TUI");
 		assert.equal(events.handoffs.length, 0);
 		assert.equal(events.sent.length, 0);
 		assert.deepEqual(events.finished, ["done"], "non-TUI accept finishes verification");
@@ -540,6 +635,7 @@ None.
 		const { deps, events } = makeDecisionHarness(["Send verifier findings to the implementer"], { isTui: false });
 		await runVerificationDecision(deps);
 		assert.equal(events.findings, 0, "the viewer is never reachable outside the TUI");
+		assert.equal(events.picks, 0, "the picker is never reachable outside the TUI");
 		assert.equal(events.handoffs.length, 1, "the repair choice still records a handoff");
 		assert.equal(events.handoffs[0].verificationRepairs, 1);
 		assert.equal(events.pending, 1);
