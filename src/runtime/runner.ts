@@ -107,6 +107,8 @@ export interface RunSingleAgentOptions {
 	resolveOnAbort?: boolean;
 	/** Abort grace period; exposed for focused process-boundary tests. */
 	killTimeoutMs?: number;
+	/** Fail and kill the child if it emits no assistant message_start by this deadline. */
+	startTimeoutMs?: number;
 	/**
 	 * Replaces the discovered pi executable (the child args are appended).
 	 * Exposed for focused process-boundary tests.
@@ -170,6 +172,7 @@ export async function runSingleAgent(
 		stderr: "",
 		usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, cost: 0, turns: 0, toolCalls: 0 },
 		model: effectiveModel,
+		assistantStarted: false,
 	};
 
 	const taskBytes = Buffer.byteLength(task);
@@ -265,11 +268,22 @@ export async function runSingleAgent(
 			const stderrReader = new StderrBeaconReader();
 			let contextUsageIsAuthoritative = false;
 			let idleTimer: ReturnType<typeof setTimeout> | undefined;
+			let startTimer: ReturnType<typeof setTimeout> | undefined;
 			const resetIdleTimer = () => {
 				if (idleTimer) clearTimeout(idleTimer);
 				idleTimer = setTimeout(() => escalateKill(proc, options.killTimeoutMs ?? 5000), CHILD_IDLE_TIMEOUT_MS);
 			};
 			resetIdleTimer();
+			if (options.startTimeoutMs !== undefined && Number.isFinite(options.startTimeoutMs) && options.startTimeoutMs > 0) {
+				startTimer = setTimeout(() => {
+					const seconds = Math.ceil(options.startTimeoutMs! / 1_000);
+					const message = `verifier produced no response within ${seconds}s`;
+					currentResult.stopReason = "error";
+					currentResult.errorMessage = message;
+					appendDiagnostics(`${message}\n`);
+					escalateKill(proc, options.killTimeoutMs ?? 5000);
+				}, options.startTimeoutMs);
+			}
 
 			const processLine = (line: string) => {
 				if (!line.trim()) return;
@@ -280,10 +294,15 @@ export async function runSingleAgent(
 						return;
 					}
 					if (event.type === "message_start") {
-					outputActivity.messageStart(event.message);
-					partialMessage.start(event.message);
-					if (event.message.role === "assistant") contextUsageIsAuthoritative = false;
-				}
+						outputActivity.messageStart(event.message);
+						partialMessage.start(event.message);
+						if (event.message.role === "assistant") {
+							currentResult.assistantStarted = true;
+							if (startTimer) clearTimeout(startTimer);
+							startTimer = undefined;
+							contextUsageIsAuthoritative = false;
+						}
+					}
 
 					if (event.type === "message_update") {
 					outputActivity.messageUpdate(event.assistantMessageEvent);
@@ -395,6 +414,7 @@ export async function runSingleAgent(
 
 			proc.on("close", (code, closeSignal) => {
 				if (idleTimer) clearTimeout(idleTimer);
+				if (startTimer) clearTimeout(startTimer);
 				if (buffer.trim()) processLine(buffer);
 				processStderr("", true);
 				currentResult.signalCode = closeSignal;
@@ -403,6 +423,7 @@ export async function runSingleAgent(
 
 			proc.on("error", (error) => {
 				if (idleTimer) clearTimeout(idleTimer);
+				if (startTimer) clearTimeout(startTimer);
 				const spawnError = spawnFailureMessage(error);
 				if (!currentResult.errorMessage) currentResult.errorMessage = spawnError;
 				if (!currentResult.stderr.includes(spawnError)) appendDiagnostics(`${spawnError}\n`);

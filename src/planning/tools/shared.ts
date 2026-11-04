@@ -18,3 +18,4 @@ export const PLAN_SUBAGENT_NAMES = new Set(["moa-explore", "mf-plan"]);
 export const PLAN_MODE_CONTEXT_TYPE = "mf-plan-context";
 export const PLAN_EXIT_CONTEXT_TYPE = "mf-plan-exit";
 export const VERIFICATION_PENDING_CONTEXT_TYPE = "mf-plan-verification-pending";
+export const VERIFICATION_RESULT_CONTEXT_TYPE = "mf-plan-verification-result";

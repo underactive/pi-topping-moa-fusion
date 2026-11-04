@@ -7,6 +7,7 @@ import type { ThinkingLevel, ModelRef } from "../shared/modelRefs.ts";
 import type { ObserveSession } from "../ui/observeOverlay.ts";
 import type { MoaProgressWidget } from "../ui/moaProgressWidget.ts";
 import type { MfPlanInfo } from "./planInfo.ts";
+import type { VerificationOutcomeMessageInput } from "../planning/contextEdits.ts";
 
 import type { ImplementationHandoff } from "./implementationRetry.ts";
 import type { VerificationCriterion } from "./verificationCriteria.ts";
@@ -36,6 +37,8 @@ export interface MoaRunHost {
 	 * retry dialogs, or user cancellation.
 	 */
 	noteRunError(ctx: ExtensionContext, message: string): void;
+	/** Append a hidden session message recording a terminal verification outcome. */
+	noteVerificationOutcome?(ctx: ExtensionContext, outcome: VerificationOutcomeMessageInput): void;
 	/**
 	 * Take ownership of the MoA progress widget from orchestration, so it stays
 	 * mounted across in-session implementation and verification. Orchestration's

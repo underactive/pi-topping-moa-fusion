@@ -31,12 +31,13 @@ import { loadMoaConfig } from "../config/settings.ts";
 import { installShippedAgents, shippedAgentsDir, withAuthoritativeMoaAgents } from "../agents/authoritative.ts";
 import { discoverAgents } from "../agents/discovery.ts";
 import { readRepoPlanFile, repoPlanDisplayPath, saveRepoPlanFile } from "../planning/planFile.ts";
+import type { VerificationOutcomeMessageInput } from "../planning/contextEdits.ts";
 import { CancelRun, type CancelSession } from "../runtime/cancelRun.ts";
 import { formatMutationWarning, MutationTripwire } from "../runtime/mutationTripwire.ts";
 import { getFinalOutput, getResultOutput, isFailedResult, type SingleResult } from "../runtime/results.ts";
 import { runSingleAgent } from "../runtime/runner.ts";
 import { stripControlCharacters } from "../shared/controlChars.ts";
-import { modelRefLabel, TRIGGER_TURN } from "../shared/modelRefs.ts";
+import { kickoffDelivery, modelRefLabel } from "../shared/modelRefs.ts";
 import { activityLoopCount } from "../ui/agentStatus.ts";
 import { showImplementingModelPicker } from "../ui/moaModelPicker.ts";
 import { showVerificationFindings } from "../ui/verificationFindingsOverlay.ts";
@@ -46,6 +47,7 @@ import {
 	type ImplementationHandoff,
 } from "./implementationRetry.ts";
 import { modelExtensionOptions, resolveContextWindow, resolveModelCost } from "./modelRuntime.ts";
+import { buildVerifierChain, isKnownUnavailable, type VerifierCandidate } from "./verifierCandidates.ts";
 import { parseVerificationCriteria, sectionBullets, type VerificationCriterion } from "./verificationCriteria.ts";
 import type { MoaRunHost } from "./runContext.ts";
 import { captureImplementationDiff, discoverVerifyScripts, runVerifyScript, type VerifyResult } from "./verifyGate.ts";
@@ -74,8 +76,10 @@ export interface VerifierFailureDetail {
 	errorMessage?: string;
 	exitCode?: number;
 	stderr?: string;
-	/** Number of parsed messages; zero distinguishes a verifier that never started. */
+	/** Number of parsed messages; used for compatibility with older runner results. */
 	messageCount?: number;
+	/** False means no assistant message_start was observed before the failure. */
+	assistantStarted?: boolean;
 	/** Accepted for direct callers/tests that already have the raw message list. */
 	messages?: readonly unknown[];
 }
@@ -95,6 +99,7 @@ const MAX_PROMPT_CHECK_LINES = 6;
 const MAX_PROMPT_CHECK_CHARS = 800;
 /** ExtensionSelectorComponent uses Text(..., paddingX=1), reserving one column on each side of its title. */
 const SELECTOR_TITLE_WIDTH_RESERVE = 2;
+export const VERIFIER_PREFLIGHT_START_TIMEOUT_MS = 90_000;
 
 function oneLineTail(value: string | undefined, maxChars = MAX_FAILURE_SUMMARY_CHARS): string {
 	if (!value) return "";
@@ -103,20 +108,33 @@ function oneLineTail(value: string | undefined, maxChars = MAX_FAILURE_SUMMARY_C
 	return `…${normalized.slice(-(maxChars - 1))}`;
 }
 
+function hasVerifierStartFailureShape(result: VerifierFailureDetail): boolean {
+	const messageCount = result.messageCount ?? result.messages?.length ?? 0;
+	return result.stopReason === "error"
+		|| (result.exitCode !== 0 && messageCount === 0);
+}
+
+/** A failed, non-cancelled preflight/full run that should advance the verifier chain. */
+export function isVerifierStartFailure(
+	outcome: VerifierFailureDetail & { cancelled?: boolean; failed?: boolean },
+): boolean {
+	return outcome.cancelled !== true && outcome.failed === true && hasVerifierStartFailureShape(outcome);
+}
+
 /**
  * Turn a failed verifier result into a short classified diagnostic. The full
  * output remains available to the caller for notifications and persistence.
  */
 export function formatVerifierFailure(result: VerifierFailureDetail): string {
-	const messageCount = result.messageCount ?? result.messages?.length;
 	const detail = oneLineTail(result.errorMessage)
 		|| oneLineTail(result.stderr)
 		|| oneLineTail(result.output)
 		|| "unknown error";
+	const messageCount = result.messageCount ?? result.messages?.length ?? 0;
 	if (result.exitCode !== undefined && result.exitCode !== 0 && messageCount === 0) {
 		return `verifier never started (exit ${result.exitCode}): ${detail}`;
 	}
-	if (result.stopReason === "error") return `verifier provider error: ${detail}`;
+	if (hasVerifierStartFailureShape(result)) return `verifier provider error: ${detail}`;
 	return detail;
 }
 
@@ -132,6 +150,7 @@ function verifierOutcomeFromResult(result: SingleResult): VerifierRunOutcome {
 		exitCode: result.exitCode,
 		stderr: result.stderr,
 		messageCount: result.messages.length,
+		assistantStarted: result.assistantStarted,
 	};
 }
 
@@ -378,7 +397,7 @@ export function buildVerificationExhaustionHandoff(input: {
 			? "Automatic verifier repair rounds are disabled in settings (`maxVerificationRepairs: 0`)."
 			: `Verifier repair rounds are exhausted (${repairsUsed} of ${maxRepairs} used).`,
 		"",
-		"Use this file to continue the fix/verification loop manually: send the criteria status and gaps below to the implementer, apply fixes, then re-run verification (for example via `/mf-plan-implement` or by approving a follow-up turn).",
+		"Use this file to continue the fix/verification loop manually: send the criteria status and gaps below to the implementer, apply fixes, then re-run verification with `/mf-plan-verify` (or `/mf-plan-implement` to resend the plan).",
 		"",
 		`Approved plan: ${planFilePath}`,
 	];
@@ -471,7 +490,9 @@ export async function runVerificationDecision(deps: {
 	/** Whether an overlay surface exists; when false, the View option is omitted. */
 	isTui: boolean;
 	widget: ReturnType<MoaRunHost["getActiveProgressWidget"]>;
-	finish: (state: "done" | "error" | "cancelled") => void;
+	verifierLabel?: string;
+	selfCheck?: boolean;
+	finish: (state: "done" | "error" | "cancelled", outcome?: VerificationOutcomeMessageInput) => void;
 	/** Overridable in tests; defaults to the real read-only overlay. */
 	showFindings?: (ctx: ExtensionContext, findingsMarkdown: string) => Promise<void>;
 	/** Overridable in tests; defaults to the real implementing model/thinking picker. */
@@ -495,7 +516,7 @@ export async function runVerificationDecision(deps: {
 		host.markImplementationPending(ctx);
 		await host.pi.sendUserMessage(
 			buildImplementationKickoffMessage(plan, next.planFilePath, note),
-			TRIGGER_TURN,
+			kickoffDelivery(ctx),
 		);
 	};
 	while (true) {
@@ -529,7 +550,14 @@ export async function runVerificationDecision(deps: {
 		}
 		// "Accept implementation as-is" — and the selector-cancellation fallthrough.
 		ctx.ui.notify(`Verification verdict: ${parsed.verdict}. Implementation accepted as-is.`, "warning");
-		finish("done");
+		finish("done", {
+			planFilePath: handoff.planFilePath,
+			status: "accepted",
+			verdict: parsed.verdict,
+			verifierLabel: deps.verifierLabel,
+			selfCheck: deps.selfCheck,
+			reportPath,
+		});
 		return;
 	}
 }
@@ -548,16 +576,36 @@ export async function runImplementationVerification(
 	// Overridable in tests; defaults to the real verifier subprocess launcher.
 	// The seam lets a test drive the failure → synthesizer-fallback → success path
 	// and record the thinking level handed to each subprocess.
-	options: { runSingleAgent?: typeof runSingleAgent } = {},
+	options: {
+		runSingleAgent?: typeof runSingleAgent;
+		runVerifyScript?: typeof runVerifyScript;
+		pickVerifier?: typeof showImplementingModelPicker;
+	} = {},
 ): Promise<void> {
 	const runVerifier = options.runSingleAgent ?? runSingleAgent;
-	const verifier = handoff.verifier;
-	if (!verifier) return; // Callers guard this; defensive.
+	const runScript = options.runVerifyScript ?? runVerifyScript;
+	const pickVerifier = options.pickVerifier ?? showImplementingModelPicker;
+	const config = loadMoaConfig();
+	const sessionModel = ctx.model ? { provider: ctx.model.provider, id: ctx.model.id } : undefined;
+	const candidates = buildVerifierChain({ handoff, config, sessionModel });
+	if (candidates.length === 0) return; // Callers guard this; defensive.
+	const initialCandidate = candidates[0]!;
+	const verifier = initialCandidate.ref;
 
 	const plan = resolveHandoffPlan(handoff, ctx.cwd);
 	if (!plan) {
 		host.noteRunError(ctx, "Verification skipped — the approved plan content could not be retrieved from disk.");
 		ctx.ui.notify("Verification skipped — the approved plan content could not be retrieved from disk.", "error");
+		try {
+			host.noteVerificationOutcome?.(ctx, {
+				planFilePath: handoff.planFilePath,
+				status: "failed",
+				verifierLabel: modelRefLabel(verifier),
+				selfCheck: initialCandidate.selfCheck,
+			});
+		} catch {
+			// Recording a terminal outcome is best-effort on older/stale hosts.
+		}
 		return;
 	}
 
@@ -595,7 +643,7 @@ export async function runImplementationVerification(
 		try {
 			for (const script of scripts) {
 				const slot = scriptRun.add(script);
-				const result = await runVerifyScript(ctx.cwd, script, slot.signal);
+				const result = await runScript(ctx.cwd, script, slot.signal);
 				if (scriptRun.cancelAllRequested) break;
 				scriptResults.push(result);
 			}
@@ -605,11 +653,22 @@ export async function runImplementationVerification(
 		if (scriptRun.cancelAllRequested) {
 			widget?.settleRoleRow("Verify", "cancelled");
 			host.stopActiveProgressWidget();
+			try {
+				host.noteVerificationOutcome?.(ctx, {
+					planFilePath: handoff.planFilePath,
+					status: "cancelled",
+					verifierLabel: modelRefLabel(verifier),
+					selfCheck: initialCandidate.selfCheck,
+				});
+			} catch {
+				// Recording a terminal outcome is best-effort on older/stale hosts.
+			}
 			return;
 		}
 	}
 
-	const config = loadMoaConfig();
+	let activeCandidate = initialCandidate;
+	let nextCandidateIndex = 1;
 	let activeVerifier = verifier;
 	let activeVerifierThinking = handoff.verifierThinking;
 	let activeHandoff = handoff;
@@ -622,6 +681,7 @@ export async function runImplementationVerification(
 			modelRefLabel(verifier), activeVerifierThinking, {
 				...modelExtensionOptions(ctx, verifier),
 				resolveOnAbort: true,
+				startTimeoutMs: VERIFIER_PREFLIGHT_START_TIMEOUT_MS,
 			},
 		);
 		return verifierOutcomeFromResult(result);
@@ -685,18 +745,35 @@ export async function runImplementationVerification(
 		}
 	};
 
-	// Run the verifier; on a cancelled/failed/unparseable outcome offer a retry
-	// that does NOT consume a repair round (the implementation is unchanged).
-	const finish = (state: "done" | "error" | "cancelled"): void => {
+	// Terminal outcomes are appended as hidden context so the next user/model
+	// turn sees that the pending verification marker has been resolved.
+	const finish = (state: "done" | "error" | "cancelled", outcome?: VerificationOutcomeMessageInput): void => {
 		widget?.settleRoleRow("Verify", state);
 		host.stopActiveProgressWidget();
+		if (outcome) {
+			try {
+				host.noteVerificationOutcome?.(ctx, {
+					planFilePath: handoff.planFilePath,
+					verifierLabel: modelRefLabel(activeVerifier),
+					selfCheck: activeCandidate.selfCheck,
+					...outcome,
+				});
+			} catch {
+				// Recording a terminal outcome is best-effort on older/stale hosts.
+			}
+		}
 	};
 
-	const applySynthesizerFallback = (): void => {
-		const synthesizer = config.synthesizer;
-		if (!synthesizer) return;
-		activeVerifier = synthesizer;
-		activeVerifierThinking = config.thinkingOverrides[modelRefLabel(synthesizer)] ?? activeVerifierThinking;
+	const advanceVerifier = (candidate: VerifierCandidate, index?: number): void => {
+		let candidateIndex = index ?? candidates.findIndex((item) => modelRefLabel(item.ref) === modelRefLabel(candidate.ref));
+		if (candidateIndex < 0) {
+			candidates.push(candidate);
+			candidateIndex = candidates.length - 1;
+		}
+		activeCandidate = candidate;
+		nextCandidateIndex = candidateIndex + 1;
+		activeVerifier = candidate.ref;
+		activeVerifierThinking = candidate.thinking;
 		activeHandoff = {
 			...activeHandoff,
 			verifier: activeVerifier,
@@ -706,16 +783,37 @@ export async function runImplementationVerification(
 		host.setImplementationHandoff(activeHandoff);
 		const phaseModels = widget?.phaseModels();
 		if (phaseModels) widget?.setPhaseModels({ ...phaseModels, Verify: activeVerifier });
+		verifierPreflightPassed = false;
+		verifierTask = "";
 	};
 
-	const recoverFromVerifierFailure = async (outcome: VerifierRunOutcome): Promise<"retry" | "fallback" | "stop"> => {
+	const nextAvailableVerifier = (): { candidate: VerifierCandidate; index: number } | undefined => {
+		while (nextCandidateIndex < candidates.length) {
+			const index = nextCandidateIndex++;
+			const candidate = candidates[index]!;
+			// The configured verifier must receive a real preflight so its failure
+			// is visible; only later fallback candidates may be credential-skipped.
+			if (candidate.source !== "configured-verifier" && isKnownUnavailable(ctx, candidate.ref)) continue;
+			return { candidate, index };
+		}
+		return undefined;
+	};
+
+	const resetVerifierChain = (): void => {
+		candidates.splice(0, candidates.length, ...initialVerifierChain);
+		advanceVerifier(candidates[0]!, 0);
+	};
+
+	const initialVerifierChain = [...candidates];
+	const recoverFromVerifierFailure = async (outcome: VerifierRunOutcome): Promise<"retry" | "switch" | "stop"> => {
 		if (!ctx.hasUI) {
 			const reason = outcome.cancelled ? "cancelled" : `failed: ${outcome.output || "unknown error"}`;
-			if (!outcome.cancelled) {
-				host.noteRunError(ctx, `Verification failed: ${outcome.output || "unknown error"}`);
-			}
+			if (!outcome.cancelled) host.noteRunError(ctx, `Verification failed: ${outcome.output || "unknown error"}`);
 			ctx.ui.notify(`Verification ${reason}. Implementation left as-is.`, "warning");
-			finish(outcome.cancelled ? "cancelled" : "error");
+			finish(outcome.cancelled ? "cancelled" : "error", {
+				status: outcome.cancelled ? "cancelled" : "failed",
+				reportPath: verificationReportPath,
+			});
 			return "stop";
 		}
 
@@ -729,7 +827,7 @@ export async function runImplementationVerification(
 			));
 			if (choice === "Retry verification") return "retry";
 			ctx.ui.notify("Verification skipped. Implementation left as-is.", "warning");
-			finish("cancelled");
+			finish("cancelled", { status: "skipped", reportPath: verificationReportPath });
 			return "stop";
 		}
 
@@ -741,24 +839,37 @@ export async function runImplementationVerification(
 		ctx.ui.notify(`Verification failed (${verifierLabel}):\n\n${fullReason}`, "error");
 		const summary = formatVerifierFailure(outcome);
 		const titleReason = summary.length > 200 ? `${summary.slice(0, 199)}…` : summary;
-		const fallbackOption = config.synthesizer
-			? `Retry with ${modelRefLabel(config.synthesizer)}`
-			: undefined;
-		const options = fallbackOption
-			? [fallbackOption, "Retry verification", "Skip verification"]
+		const options = ctx.mode === "tui"
+			? ["Choose another verifier model", "Retry verification", "Skip verification"]
 			: ["Retry verification", "Skip verification"];
-		const choice = await (widget?.whileWaitingForUser?.(() => ctx.ui.select(
-			`Verification could not complete (${verifierLabel}): ${titleReason}`,
-			options,
-		)) ?? ctx.ui.select(
-			`Verification could not complete (${verifierLabel}): ${titleReason}`,
-			options,
-		));
-		if (fallbackOption && choice === fallbackOption) return "fallback";
-		if (choice === "Retry verification") return "retry";
-		ctx.ui.notify("Verification skipped. Implementation left as-is.", "warning");
-		finish("cancelled");
-		return "stop";
+		while (true) {
+			const choice = await (widget?.whileWaitingForUser?.(() => ctx.ui.select(
+				`Verification could not complete (${verifierLabel}): ${titleReason}`,
+				options,
+			)) ?? ctx.ui.select(
+				`Verification could not complete (${verifierLabel}): ${titleReason}`,
+				options,
+			));
+			if (choice === "Choose another verifier model" && ctx.mode === "tui") {
+				const pick = () => pickVerifier(ctx, host.currentThinkingLevel(), "Verification — choose the verifier model");
+				const selection = await (widget?.whileWaitingForUser?.(pick) ?? pick());
+				if (!selection) continue;
+				const label = modelRefLabel(selection.ref);
+				const candidate: VerifierCandidate = {
+					ref: selection.ref,
+					thinking: selection.thinking,
+					source: "manual",
+					selfCheck: label === (activeHandoff.model ? modelRefLabel(activeHandoff.model) : undefined)
+						|| label === (sessionModel ? modelRefLabel(sessionModel) : undefined),
+				};
+				advanceVerifier(candidate);
+				return "switch";
+			}
+			if (choice === "Retry verification") return "retry";
+			ctx.ui.notify("Verification skipped. Implementation left as-is.", "warning");
+			finish("cancelled", { status: "skipped", reportPath: verificationReportPath });
+			return "stop";
+		}
 	};
 	let verifierPreflightPassed = false;
 	let verifierTask = "";
@@ -769,9 +880,11 @@ export async function runImplementationVerification(
 	let verificationReport = "";
 	while (true) {
 		let outcome: VerifierRunOutcome;
+		let failedInPreflight = false;
 		if (!verifierPreflightPassed) {
 			const preflight = await runVerifierPreflight();
 			if (preflight.cancelled || preflight.failed) {
+				failedInPreflight = preflight.failed;
 				outcome = preflight;
 			} else {
 				verifierPreflightPassed = true;
@@ -783,7 +896,7 @@ export async function runImplementationVerification(
 		}
 
 		if (!outcome.cancelled && host.getPlanRepoSlug()) {
-			const verificationOutput = outcome.failed
+			const reportBody = outcome.failed
 				? [
 					`## Verifier failed — ${formatVerifierFailure(outcome)}`,
 					`Stop reason: ${outcome.stopReason ?? "unknown"}`,
@@ -795,23 +908,47 @@ export async function runImplementationVerification(
 						: "",
 				].join("\n")
 				: outcome.output;
+			const originalVerifierLabel = modelRefLabel(initialVerifierChain[0]!.ref);
+			const attribution = modelRefLabel(activeVerifier) !== originalVerifierLabel
+				? `> Verified by ${modelRefLabel(activeVerifier)} after ${originalVerifierLabel} could not start${activeCandidate.selfCheck ? "; self-check" : ""}.\n\n`
+				: "";
 			try {
-				saveRepoPlanFile(verificationOutput, ctx.cwd, host.getPlanRepoSlug()!, "verification");
+				saveRepoPlanFile(`${attribution}${reportBody}`, ctx.cwd, host.getPlanRepoSlug()!, "verification");
 				verificationReportPath = repoPlanDisplayPath(host.getPlanRepoSlug()!, "verification");
 			} catch {
 				// Persisting the report is best-effort; verification proceeds regardless.
 			}
 		}
 
-		if (outcome.cancelled || outcome.failed) {
+		if (outcome.cancelled) {
 			const action = await recoverFromVerifierFailure(outcome);
 			if (action === "retry") continue;
-			if (action === "fallback") {
-				applySynthesizerFallback();
-				verifierPreflightPassed = false;
-				verifierTask = "";
+			return;
+		}
+		if (outcome.failed) {
+			// Keep user recovery behind the entire automatic chain for every failed
+			// full run, not only startup-shaped failures. The predicate controls the
+			// diagnostic; it must not decide whether untried candidates get a chance.
+			const next = nextAvailableVerifier();
+			if (next) {
+				const failedLabel = modelRefLabel(activeVerifier);
+				const nextLabel = modelRefLabel(next.candidate.ref);
+				const couldNotStart = failedInPreflight || isVerifierStartFailure(outcome);
+				const failureText = couldNotStart ? "could not start" : "failed";
+				const selfCheck = next.candidate.selfCheck ? " (self-check: same model as the implementer)" : "";
+				ctx.ui.notify(
+					`Verifier ${failedLabel} ${failureText} (${formatVerifierFailure(outcome)}) — verifying with ${nextLabel} instead.${selfCheck}`,
+					"warning",
+				);
+				advanceVerifier(next.candidate, next.index);
 				continue;
 			}
+			const action = await recoverFromVerifierFailure(outcome);
+			if (action === "retry") {
+				resetVerifierChain();
+				continue;
+			}
+			if (action === "switch") continue;
 			return;
 		}
 
@@ -820,7 +957,7 @@ export async function runImplementationVerification(
 			if (!ctx.hasUI) {
 				host.noteRunError(ctx, "Verifier produced no parseable verdict.");
 				ctx.ui.notify("Verifier produced no parseable verdict. Implementation left as-is.", "warning");
-				finish("error");
+				finish("error", { status: "inconclusive", reportPath: verificationReportPath });
 				return;
 			}
 			const choice = await (widget?.whileWaitingForUser?.(() => ctx.ui.select(
@@ -832,7 +969,7 @@ export async function runImplementationVerification(
 			));
 			if (choice === "Retry verification") continue;
 			ctx.ui.notify("Verification inconclusive — implementation left as-is.", "warning");
-			finish("error");
+			finish("error", { status: "inconclusive", reportPath: verificationReportPath });
 			return;
 		}
 
@@ -853,7 +990,7 @@ export async function runImplementationVerification(
 			? `Verification passed — all ${criteria.length} criteria met${checksNote}.`
 			: `Verification passed — the implementation matches the approved plan${checksNote}.`;
 		ctx.ui.notify(ctx.ui.theme.bg("toolSuccessBg", ctx.ui.theme.fg("success", message)));
-		finish("done");
+		finish("done", { status: "passed", verdict: parsed.verdict, reportPath: verificationReportPath });
 		return;
 	}
 
@@ -873,6 +1010,8 @@ export async function runImplementationVerification(
 			repairsUsed,
 			isTui: ctx.mode === "tui",
 			widget,
+			verifierLabel: modelRefLabel(activeVerifier),
+			selfCheck: activeCandidate.selfCheck,
 			finish,
 		});
 		return;
@@ -922,5 +1061,10 @@ export async function runImplementationVerification(
 			? "\n\nRepair rounds are exhausted."
 			: "";
 	ctx.ui.notify(`${summary}\n\n${report}${exhaustedNote}${handoffNote}`, "warning");
-	finish("done");
+	finish("done", {
+		status: "exhausted",
+		verdict: parsed.verdict,
+		reportPath: verificationReportPath,
+		handoffPath,
+	});
 }

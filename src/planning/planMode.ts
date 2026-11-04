@@ -13,21 +13,25 @@ import type {
 	MessageUpdateEvent,
 	SessionBoundaryDraft,
 	ThemeColor,
+	ToolExecutionEndEvent,
 	ToolExecutionStartEvent,
 } from "@earendil-works/pi-coding-agent";
 import { OutputTokenAccount } from "@underactive/pi-topping-primitives/activity";
 import { formatToolActivity } from "@underactive/pi-topping-primitives/activity-tui";
 
-import { installShippedAgents } from "../agents/authoritative.ts";
+import { installShippedAgents, shippedAgentsDir, withAuthoritativeMoaAgents } from "../agents/authoritative.ts";
+import { discoverAgents } from "../agents/discovery.ts";
 import { summarizePlanPromptName } from "../config/planName.ts";
 import { loadMoaConfig } from "../config/settings.ts";
 import {
 	type ImplementationHandoff,
 	implementationTurnFailed,
+	resolveHandoffPlan,
 	runImplementationRetryFlow,
 	validateImplementationHandoff,
 } from "../moa/implementationRetry.ts";
 import { runImplementationVerification } from "../moa/verification.ts";
+import { runCriteriaGeneration } from "../moa/verificationCriteria.ts";
 import { applyImplementingSelection, resolveContextWindow, resolveModelCost } from "../moa/modelRuntime.ts";
 import { validateMfPlanInfo, type MfPlanInfo } from "../moa/planInfo.ts";
 import type { MoaRunHost } from "../moa/runContext.ts";
@@ -36,7 +40,7 @@ import type { CancelSession } from "../runtime/cancelRun.ts";
 import { cleanupTrackedProcesses } from "../runtime/processPool.ts";
 import type { UsageStats } from "../runtime/results.ts";
 import { READ_ONLY_SUBAGENT_ENV } from "../runtime/runner.ts";
-import type { ModelRef, ThinkingLevel } from "../shared/modelRefs.ts";
+import { kickoffDelivery, modelRefLabel, type ModelRef, type ThinkingLevel } from "../shared/modelRefs.ts";
 import { matchesFunctionKeyPress } from "../shared/functionKeys.ts";
 import { showCancelOverlay } from "../ui/cancelOverlay.ts";
 import { UI_TICK_MS } from "../ui/chrome.ts";
@@ -47,7 +51,9 @@ import { planNamingOverlay, withWorkingOverlay } from "../ui/workingOverlay.ts";
 import { ASK_USER_QUESTION_TOOL_NAME, createAskUserQuestionTracker, isAskUserQuestionInstalled } from "./askUserQuestion.ts";
 import {
 	buildVerificationPendingMessage,
+	buildVerificationResultMessage,
 	collectOmissionDrafts,
+	type VerificationOutcomeMessageInput,
 	isPlanInstructionEntry,
 	isPlanModeInstructionText,
 	isVerificationPendingEntry,
@@ -55,8 +61,12 @@ import {
 } from "./contextEdits.ts";
 import { buildPlanModeExitInstructions, buildPlanModeInstructions, buildPlanModeReentryInstructions } from "./instructions.ts";
 import { latestPlanModeStateEntry, PlanModeStatePersistence, validateToolLoadoutSnapshot } from "./modeState.ts";
-import { getPlan, getPlanSlug, isValidPlanSlug, resetPlanSlug, saveRepoPlanFile, setPlanSlug, slugifyPlanName } from "./planFile.ts";
-import { PLAN_EXIT_CONTEXT_TYPE, PLAN_MODE_CONTEXT_TYPE, PLAN_MODE_CUSTOM_TOOLS, PLAN_MODE_READ_ONLY_TOOLS, PLAN_ONLY_REGISTERED_TOOLS, VERIFICATION_PENDING_CONTEXT_TYPE } from "./tools/shared.ts";
+import { getPlan, getPlanSlug, isValidPlanSlug, readRepoPlanFile, resetPlanSlug, saveRepoPlanFile, setPlanSlug, slugifyPlanName } from "./planFile.ts";
+import { chooseAndReviewSavedPlan } from "./savedPlanReview.ts";
+import { DelegatedWorkTracker, asyncLaunchIds, type CustomMessageLike } from "./delegatedWork.ts";
+import { decideSettleVerification, type SettleDecision } from "./verificationDispatch.ts";
+import { showImplementingModelPicker } from "../ui/moaModelPicker.ts";
+import { PLAN_EXIT_CONTEXT_TYPE, PLAN_MODE_CONTEXT_TYPE, PLAN_MODE_CUSTOM_TOOLS, PLAN_MODE_READ_ONLY_TOOLS, PLAN_ONLY_REGISTERED_TOOLS, VERIFICATION_PENDING_CONTEXT_TYPE, VERIFICATION_RESULT_CONTEXT_TYPE } from "./tools/shared.ts";
 
 /** Trailing chars of the implementer report kept for the verifier's evidence. */
 const IMPLEMENTATION_REPORT_MAX_CHARS = 8000;
@@ -111,8 +121,12 @@ function readBranchEntries(ctx: ExtensionContext): readonly ScannedEntry[] {
 	}
 }
 
-export function createPlanModeController(pi: ExtensionAPI, options: { programStatus?: ProgramStatusBridge } = {}) {
+export function createPlanModeController(pi: ExtensionAPI, options: {
+	programStatus?: ProgramStatusBridge;
+	runVerification?: typeof runImplementationVerification;
+} = {}) {
 	const programStatus = options.programStatus ?? new ProgramStatusBridge();
+	const verifyImplementation = options.runVerification ?? runImplementationVerification;
 	let planModeEnabled = false;
 	let toolsBeforePlanMode: string[] | undefined;
 	let needsExitReminder = false;
@@ -125,6 +139,9 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 	let activeRunMoaInfo: MfPlanInfo | undefined;
 	let implementationHandoff: ImplementationHandoff | undefined;
 	let implementationPending = false;
+	const delegatedWork = new DelegatedWorkTracker();
+	let verificationDeferred = false;
+	let lastDeferralNotice: string | undefined;
 	let verificationInFlight = false;
 	let implementationRetryInFlight = false;
 	let workHolds = 0;
@@ -160,7 +177,7 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 	// Older pi hosts have no before-settle boundary; enforce its veto only after
 	// this host has exposed the boundary.
 	let settleBoundarySeen = false;
-	let verificationPermittedAtSettle = false;
+	let settleDecisionAtBoundary: SettleDecision | undefined;
 	let providerEnvBeforePlanMode: Record<string, string | undefined> | undefined;
 	const persistence = new PlanModeStatePersistence(pi);
 	// Tracks whether rpiv's ask_user_question (or whichever extension registers
@@ -198,13 +215,27 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 		implementationContextTokens = undefined;
 		implementationTurns = 0;
 		implementationToolCalls = 0;
-		verificationPermittedAtSettle = false;
+		settleBoundarySeen = false;
+		settleDecisionAtBoundary = undefined;
+		verificationDeferred = false;
+		lastDeferralNotice = undefined;
 	};
 	const resetImplementationState = (): void => {
 		implementationPending = false;
 		implementationOutputTracker = undefined;
+		delegatedWork.reset();
 		resetImplementationCounters();
 		stopActiveProgressWidget();
+	};
+	const holdWork = (): (() => void) => {
+		const generation = workHoldGeneration;
+		workHolds++;
+		let released = false;
+		return () => {
+			if (released) return;
+			released = true;
+			if (generation === workHoldGeneration) workHolds = Math.max(0, workHolds - 1);
+		};
 	};
 	const persistState = (): void => persistence.persist({
 		enabled: planModeEnabled,
@@ -391,6 +422,13 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 		ctx.ui.notify("Answer or dismiss the ask_user_question questionnaire first.", "warning");
 		return true;
 	};
+	const notifySafely = (ctx: ExtensionContext, message: string, type?: "info" | "warning" | "error"): void => {
+		try {
+			ctx.ui.notify(message, type);
+		} catch {
+			// A stale/reloaded context cannot be notified safely.
+		}
+	};
 	const toggleLivePreviewWidget = (ctx: ExtensionContext): boolean => {
 		if (questionnaireBusy(ctx)) return false;
 		if (activeCancelSession?.overlayOpen || activeObserveSession?.overlayOpen) return false;
@@ -503,6 +541,20 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 	const saveApprovedPlanToRepo = (ctx: ExtensionContext, plan: string): void => {
 		if (planRepoSlug) saveRepoPlanFile(plan, ctx.cwd, planRepoSlug, "plan");
 	};
+	const ensureProgressWidget = (ctx: ExtensionContext): void => {
+		if (activeProgressWidget || !activeRunMoaInfo || !implementationHandoff?.model) return;
+		const widget = new MoaProgressWidget(ctx, (ref) => resolveContextWindow(ctx, ref), {
+			minimalFanoutHeader: loadMoaConfig().minimalFanoutHeader,
+		}, planRepoSlug);
+		widget.setPhaseModels({
+			Plan: activeRunMoaInfo.proposers,
+			Synthesize: activeRunMoaInfo.synthesizer,
+			Implement: implementationHandoff.model,
+			Verify: implementationHandoff.verifier,
+		});
+		widget.switchToImplementing(implementationHandoff.model, "implementing plan", implementationHandoff.thinking);
+		activeProgressWidget = widget;
+	};
 	const moaRunHost: MoaRunHost = {
 		pi,
 		getPlanRepoSlug: () => planRepoSlug,
@@ -525,28 +577,24 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 			implementationPending = true;
 			implementationOutputTracker = new OutputTokenAccount();
 			resetImplementationCounters();
-			// Reconstruct the table for a resumed run that never adopted one (e.g.
-			// /mf-plan-implement after a restart). In-run paths already hold the
-			// adopted widget, so this only fires when none exists; single-model
-			// exit_plan_mode passes no ctx and has no MoA info, so it is skipped.
-			if (!activeProgressWidget && ctx && activeRunMoaInfo && implementationHandoff?.model) {
-				const widget = new MoaProgressWidget(ctx, (ref) => resolveContextWindow(ctx, ref), {
-					minimalFanoutHeader: loadMoaConfig().minimalFanoutHeader,
-				}, planRepoSlug);
-				widget.setPhaseModels({
-					Plan: activeRunMoaInfo.proposers,
-					Synthesize: activeRunMoaInfo.synthesizer,
-					Implement: implementationHandoff.model,
-					Verify: implementationHandoff.verifier,
-				});
-				widget.switchToImplementing(implementationHandoff.model, "implementing plan", implementationHandoff.thinking);
-				activeProgressWidget = widget;
-			}
+			// Reconstruct a table for a resumed run that never adopted one.
+			if (ctx) ensureProgressWidget(ctx);
 			if (ctx) updateStatus(ctx);
 		},
 		noteRunError: (ctx, message) => {
 			footerError = message;
 			updateStatus(ctx);
+		},
+		noteVerificationOutcome: (ctx, outcome) => {
+			try {
+				pi.sendMessage({
+					customType: VERIFICATION_RESULT_CONTEXT_TYPE,
+					content: buildVerificationResultMessage(outcome),
+					display: false,
+				}, { deliverAs: "nextTurn" });
+			} catch {
+				// Outcome recording is best-effort on older or stale hosts.
+			}
 		},
 		adoptProgressWidget: (widget) => {
 			if (activeProgressWidget && activeProgressWidget !== widget) activeProgressWidget.stopWidget();
@@ -557,6 +605,141 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 		setRunningProgressWidget: (widget) => { runningProgressWidget = widget; },
 		stopActiveProgressWidget,
 		setActiveCancelSession: (session) => { activeCancelSession = session; },
+	};
+
+	const reportFlowFailure = (ctx: ExtensionContext, flow: string) => (err: unknown): void => {
+		const detail = err instanceof Error ? err.message : String(err);
+		try {
+			footerError = `${flow} could not run: ${detail}`;
+			updateStatus(ctx);
+			ctx.ui.notify(`${flow} could not run: ${detail}`, "error");
+			if (flow === "Verification") {
+				moaRunHost.noteVerificationOutcome?.(ctx, {
+					planFilePath: implementationHandoff?.planFilePath,
+					status: "failed",
+					verifierLabel: implementationHandoff?.verifier ? modelRefLabel(implementationHandoff.verifier) : undefined,
+				});
+			}
+		} catch {
+			// ctx is stale (replaced/reloaded); nothing left to notify against.
+		}
+	};
+	const dispatchVerification = (ctx: ExtensionContext, handoff: ImplementationHandoff, report: string | undefined): void => {
+		if (verificationInFlight) return;
+		verificationInFlight = true;
+		void verifyImplementation(ctx, moaRunHost, handoff, report)
+			.catch(reportFlowFailure(ctx, "Verification"))
+			.finally(() => {
+				verificationInFlight = false;
+				updateStatus(ctx);
+				syncProgramStatus(ctx);
+			});
+	};
+	const verifyNow = async (ctx: ExtensionContext): Promise<void> => {
+		const refuse = (message: string): void => notifySafely(ctx, message, "warning");
+		if (verificationInFlight) { refuse("Verification is already in progress."); return; }
+		if (activeCancelSession?.run) { refuse("An MoA run is in progress — wait for it to finish before verifying."); return; }
+		const outstanding = delegatedWork.outstanding();
+		if (outstanding.length > 0 && !verificationDeferred) {
+			refuse(`Delegated work is still in progress (${outstanding.length} run${outstanding.length === 1 ? "" : "s"}) — wait for it to finish before verifying.`);
+			return;
+		}
+		if (implementationRetryInFlight) { refuse("An implementation retry is in progress — wait for it to finish before verifying."); return; }
+		if (implementationPending && !ctx.isIdle()) { refuse("The implementation is still running — verify after its turn settles."); return; }
+		if (planModeEnabled) exitPlanMode(ctx);
+
+		const sessionModel: ModelRef | undefined = ctx.model
+			? { provider: ctx.model.provider, id: ctx.model.id }
+			: undefined;
+		let handoff = implementationHandoff;
+		let plan = handoff ? resolveHandoffPlan(handoff, ctx.cwd) : null;
+		if (!handoff || !plan) {
+			const saved = await chooseAndReviewSavedPlan(
+				ctx,
+				(task) => whileWaitingForUser(ctx, task),
+				{ notApprovedNotice: "Plan not approved — verification not started." },
+			);
+			if (!saved) return;
+			plan = saved.plan;
+			planRepoSlug = saved.slug;
+			handoff = {
+				plan,
+				planFilePath: saved.fullPath,
+				repoPlanSlug: saved.slug,
+				model: sessionModel,
+				verificationRepairs: 0,
+				timestamp: Date.now(),
+			};
+		} else {
+			handoff = { ...handoff, plan };
+		}
+		if (handoff.repoPlanSlug) planRepoSlug = handoff.repoPlanSlug;
+
+		const config = loadMoaConfig();
+		let verifier = handoff.verifier ?? config.verifier;
+		let verifierThinking = handoff.verifierThinking
+			?? (verifier ? config.thinkingOverrides[modelRefLabel(verifier)] : undefined);
+		if (!verifier && ctx.mode === "tui") {
+			const selection = await showImplementingModelPicker(ctx, currentThinkingLevel(), "Choose the verifier model");
+			if (!selection) return;
+			verifier = selection.ref;
+			verifierThinking = selection.thinking;
+		}
+		if (!verifier) {
+			refuse("No verifier is configured — set one in /mf-plan-settings.");
+			return;
+		}
+
+		let verificationCriteria = handoff.verificationCriteria
+			?? (handoff.repoPlanSlug ? readRepoPlanFile(ctx.cwd, handoff.repoPlanSlug, "criteria") : undefined);
+		const releaseWork = holdWork();
+		try {
+			if (!verificationCriteria && config.synthesizer) {
+				installShippedAgents();
+				const generated = await runCriteriaGeneration({
+					ctx,
+					agents: withAuthoritativeMoaAgents(discoverAgents(ctx.cwd, "user").agents, shippedAgentsDir()),
+					synthesizer: config.synthesizer,
+					thinking: config.thinkingOverrides[modelRefLabel(config.synthesizer)],
+					plan,
+				});
+				if (generated) {
+					verificationCriteria = generated.markdown;
+					if (handoff.repoPlanSlug) saveRepoPlanFile(verificationCriteria, ctx.cwd, handoff.repoPlanSlug, "criteria");
+				} else {
+					notifySafely(ctx, "Verification criteria could not be generated; the verifier will judge plan steps directly.", "warning");
+				}
+			}
+		} catch (error) {
+			const detail = error instanceof Error ? error.message : String(error);
+			notifySafely(ctx, `Verification criteria could not be generated (${detail}); the verifier will judge plan steps directly.`, "warning");
+		} finally {
+			releaseWork();
+		}
+
+		const report = verificationDeferred ? lastImplementationReport : undefined;
+		const updatedHandoff: ImplementationHandoff = {
+			...handoff,
+			plan,
+			model: handoff.model ?? sessionModel,
+			verifier,
+			verifierThinking,
+			verificationCriteria,
+			verificationRepairs: handoff.verificationRepairs ?? 0,
+			timestamp: Date.now(),
+		};
+		moaRunHost.setImplementationHandoff(updatedHandoff);
+		if (verificationDeferred) {
+			delegatedWork.reset();
+			implementationPending = false;
+			verificationDeferred = false;
+			lastDeferralNotice = undefined;
+			lastImplementationReport = undefined;
+			lastImplementationStopReason = undefined;
+			activeProgressWidget?.settleRoleRow("Implement", "done");
+		}
+		ensureProgressWidget(ctx);
+		dispatchVerification(ctx, updatedHandoff, report);
 	};
 
 	return {
@@ -579,16 +762,7 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 		getActiveCancelSession: () => activeCancelSession,
 		setActiveCancelSession: (session: CancelSession | undefined) => { activeCancelSession = session; },
 		/** Count a MoA subprocess stretch that publishes no cancel session as working. */
-		holdWork: (): (() => void) => {
-			const generation = workHoldGeneration;
-			workHolds++;
-			let released = false;
-			return () => {
-				if (released) return;
-				released = true;
-				if (generation === workHoldGeneration) workHolds = Math.max(0, workHolds - 1);
-			};
-		},
+		holdWork,
 		whileWaitingForUser,
 		getActiveObserveSession: () => activeObserveSession,
 		getLastReentryState: () => lastReentryState,
@@ -601,6 +775,7 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 		setImplementationHandoff: moaRunHost.setImplementationHandoff,
 		markImplementationPending: moaRunHost.markImplementationPending,
 		isImplementationPending: () => implementationPending,
+		verifyNow,
 		persistState,
 		saveSubmittedPlanPrompt,
 		saveApprovedPlanToRepo,
@@ -631,7 +806,12 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 			implementationToolCalls++;
 			activeProgressWidget.updateRoleActivity("Implement", formatToolActivity(event.toolName, event.args));
 		},
+		onToolExecutionEnd: (event: ToolExecutionEndEvent) => {
+			if (!implementationPending) return;
+			delegatedWork.noteLaunch(asyncLaunchIds(event.toolName, event.result, event.isError));
+		},
 		onMessageEnd: (event: MessageEndEvent, ctx: ExtensionContext) => {
+			delegatedWork.noteMessage(event.message as CustomMessageLike);
 			if (!implementationPending) return;
 			const msg = event.message as { role?: string; stopReason?: string; content?: unknown; usage?: AssistantUsageLike };
 			if (msg.role === "assistant") {
@@ -676,25 +856,21 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 		},
 		onAgentBeforeSettle: (event: AgentBeforeSettleEvent, ctx: ExtensionContext) => {
 			settleBoundarySeen = true;
-			verificationPermittedAtSettle = false;
+			settleDecisionAtBoundary = undefined;
 			try {
-				const stopReason = lastImplementationStopReason;
-				// KEEP IN LOCKSTEP with onAgentSettled's verification branch below.
-				// exit_plan_mode marks implementation pending before the follow-up has
-				// run, so implementationTurns distinguishes that planning boundary.
-				const verificationWillDispatch = implementationPending
-					&& implementationTurns > 0
-					&& event.context.pendingMessages.length === 0
-					&& event.outcome !== "aborted"
-					&& event.outcome !== "error"
-					&& !implementationTurnFailed(stopReason)
-					&& stopReason !== "aborted"
-					&& stopReason !== "toolUse"
-					&& implementationHandoff !== undefined
-					&& (implementationHandoff.verifier ?? loadMoaConfig().verifier) !== undefined;
-				verificationPermittedAtSettle = verificationWillDispatch;
-
 				const branch = readBranchEntries(ctx);
+				delegatedWork.reconcile(branch);
+				settleDecisionAtBoundary = decideSettleVerification({
+					implementationTurns,
+					stopReason: lastImplementationStopReason,
+					hasHandoff: implementationHandoff !== undefined,
+					hasVerifier: implementationHandoff !== undefined
+						&& (implementationHandoff.verifier ?? loadMoaConfig().verifier) !== undefined,
+					outstandingDelegatedRuns: delegatedWork.outstanding().length,
+					outcome: event.outcome,
+					pendingMessages: event.context.pendingMessages.length,
+				});
+				const decision = settleDecisionAtBoundary;
 				const persistedOmissions = new Set(
 					branch
 						.filter((entry) => entry.type === "context_edit" && entry.replacement === null && typeof entry.targetId === "string")
@@ -717,7 +893,7 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 					drafts.push(...collectOmissionDrafts(branch, isVerificationPendingEntry, omittedEntryIds));
 				}
 
-				if (verificationWillDispatch) {
+				if (decision?.action === "verify" || (decision?.action === "defer" && decision.reason === "delegated-work")) {
 					drafts.push({
 						type: "custom_message",
 						customType: VERIFICATION_PENDING_CONTEXT_TYPE,
@@ -740,14 +916,52 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 			programStatus.notePiReport();
 			setImmediate(() => syncProgramStatus(ctx));
 			updateStatus(ctx);
-			const verificationPermitted = verificationPermittedAtSettle;
-			verificationPermittedAtSettle = false;
+			const boundarySeen = settleBoundarySeen;
+			const boundaryDecision = settleDecisionAtBoundary;
+			settleBoundarySeen = false;
+			settleDecisionAtBoundary = undefined;
 			if (!implementationPending) return;
-			implementationPending = false;
 			// pi >= 1.1 reports a cancel that never produced an aborted assistant
 			// message (e.g. cancelled mid-tool); older pi omits the field.
 			const runAborted = event.aborted === true;
 			const stopReason = lastImplementationStopReason;
+			const decision = runAborted
+				? { action: "skip", reason: "cancelled" } as const
+				: boundarySeen && boundaryDecision
+					? boundaryDecision
+					: decideSettleVerification({
+						implementationTurns,
+						stopReason,
+						hasHandoff: implementationHandoff !== undefined,
+						hasVerifier: implementationHandoff !== undefined
+							&& (implementationHandoff.verifier ?? loadMoaConfig().verifier) !== undefined,
+						outstandingDelegatedRuns: delegatedWork.outstanding().length,
+						aborted: runAborted,
+				});
+
+			if (decision.action === "defer") {
+				verificationDeferred = true;
+				const handoff = implementationHandoff;
+				const count = decision.reason === "delegated-work" ? decision.outstanding : undefined;
+				const progress = decision.reason === "delegated-work"
+					? `waiting for ${count} delegated subagent run${count === 1 ? "" : "s"}`
+					: "waiting for queued messages";
+				if (handoff?.model) activeProgressWidget?.switchToImplementing(handoff.model, progress, handoff.thinking);
+				const noticeKey = `${decision.reason}:${count ?? ""}`;
+				if (lastDeferralNotice !== noticeKey) {
+					const notice = decision.reason === "delegated-work"
+						? `Verification will start once ${count} delegated subagent run${count === 1 ? "" : "s"} report back and the implementer finishes. Run /mf-plan-verify to verify now.`
+						: "Verification will start once queued messages are handled and the implementer finishes. Run /mf-plan-verify to verify now.";
+					notifySafely(ctx, notice, "info");
+					lastDeferralNotice = noticeKey;
+				}
+				updateStatus(ctx);
+				return;
+			}
+
+			verificationDeferred = false;
+			lastDeferralNotice = undefined;
+			implementationPending = false;
 			const report = lastImplementationReport;
 			lastImplementationStopReason = undefined;
 			lastImplementationReport = undefined;
@@ -765,45 +979,39 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 				}
 			}
 
-			// Both async flows below outlive this handler and may reject after a
-			// /reload (or session swap) has made `ctx` stale. pi's ctx getters then
-			// throw synchronously, so the rejection handler must not touch ctx.ui
-			// unguarded — an exception inside .catch becomes an unhandled rejection
-			// that takes the whole process down.
-			const reportFlowFailure = (flow: string) => (err: unknown) => {
-				const detail = err instanceof Error ? err.message : String(err);
-				try {
-					footerError = `${flow} could not run: ${detail}`;
-					updateStatus(ctx);
-					ctx.ui.notify(`${flow} could not run: ${detail}`, "error");
-				} catch {
-					// ctx is stale (replaced/reloaded); nothing left to notify against.
-				}
-			};
 			if (implementationTurnFailed(stopReason) && implementationHandoff && !runAborted) {
 				implementationRetryInFlight = true;
 				void runImplementationRetryFlow(ctx, moaRunHost, implementationHandoff)
-					.catch(reportFlowFailure("Implementation retry"))
+					.catch(reportFlowFailure(ctx, "Implementation retry"))
 					.finally(() => { implementationRetryInFlight = false; });
 				return;
 			}
-			// Older hosts omit the settled aborted flag for mid-tool cancellation, leaving
-			// toolUse as the last stop reason.
-			if (stopReason === "aborted" || stopReason === "toolUse" || runAborted) return;
-			if (settleBoundarySeen && !verificationPermitted) return;
-			if (!implementationHandoff) return;
-			// KEEP IN LOCKSTEP with verificationWillDispatch in onAgentBeforeSettle.
-			const verifier = implementationHandoff.verifier ?? loadMoaConfig().verifier;
-			if (verifier) {
-				verificationInFlight = true;
-				void runImplementationVerification(ctx, moaRunHost, { ...implementationHandoff, verifier }, report)
-					.catch(reportFlowFailure("Verification"))
-					.finally(() => { verificationInFlight = false; });
+
+			if (decision.action === "skip") {
+				const verifier = implementationHandoff?.verifier ?? loadMoaConfig().verifier;
+				if (implementationHandoff && verifier && (decision.reason === "cancelled" || decision.reason === "tool-stop")) {
+					const detail = decision.reason === "cancelled"
+						? "the implementation was cancelled"
+						: "the implementation turn ended on a tool call";
+					notifySafely(ctx, `Verification did not start — ${detail}. Run /mf-plan-verify to verify the working tree.`, "warning");
+				}
+				return;
 			}
+			if (!implementationHandoff) return;
+			const verifier = implementationHandoff.verifier ?? loadMoaConfig().verifier;
+			if (verifier) dispatchVerification(ctx, { ...implementationHandoff, verifier }, report);
 		},
 		onContext: async (event: { messages: AgentMessage[] }) => {
-			if (planModeEnabled) return;
-			return { details: undefined, messages: event.messages.filter((message) => {
+			const currentMessages = event.messages.filter((message) => {
+				const msg = message as AgentMessage & { customType?: string };
+				return msg.customType !== VERIFICATION_PENDING_CONTEXT_TYPE || implementationPending || verificationInFlight;
+			});
+			if (planModeEnabled) {
+				return currentMessages.length === event.messages.length
+					? undefined
+					: { details: undefined, messages: currentMessages };
+			}
+			return { details: undefined, messages: currentMessages.filter((message) => {
 				const msg = message as AgentMessage & { customType?: string };
 				if (msg.customType === PLAN_MODE_CONTEXT_TYPE || msg.customType === PLAN_EXIT_CONTEXT_TYPE) return false;
 				if (msg.role !== "user") return true;
@@ -899,7 +1107,7 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 			}
 			try {
 				if (collectOmissionDrafts(readBranchEntries(ctx), isVerificationPendingEntry, new Set()).length > 0) {
-					ctx.ui.notify("The previous session ended before plan verification finished — the last implementation is unverified. Run /mf-plan-implement to verify it.", "warning");
+					ctx.ui.notify("The previous session ended before plan verification finished — the last implementation is unverified. Run /mf-plan-verify to verify it.", "warning");
 				}
 			} catch {
 				// A stale session-start context cannot be notified safely.
@@ -930,6 +1138,7 @@ export function createPlanModeController(pi: ExtensionAPI, options: { programSta
 			omittedEntryIds.clear();
 			lastImplementationStopReason = undefined;
 			lastImplementationReport = undefined;
+			delegatedWork.reset();
 			resetImplementationTranscript();
 			stopActiveProgressWidget();
 			runningProgressWidget = undefined;

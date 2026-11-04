@@ -28,6 +28,7 @@ assert.match(runner, /args\.push\("--tools", getReadOnlyAgentTools\(agent\.tools
 // Parent plan mode must use an allowlist, not pass through every active tool
 // except a short list of known mutators. Generic agents and bash are excluded.
 assert.match(orchestration, /PLAN_MODE_READ_ONLY_TOOLS/);
+assert.match(orchestration, /pi\.registerCommand\("mf-plan-verify"[\s\S]*?controller\.verifyNow\(ctx\)/, "the verify-only command is registered and delegates to the guarded controller entrypoint");
 
 // The plan-mode tools that can share a message with the ask_user_question
 // questionnaire must run sequentially, so a model that emits both resolves the
@@ -89,7 +90,7 @@ assert.doesNotMatch(orchestration, /terminate: true/);
 // and terminates tracked subprocesses.
 assert.match(
 	orchestration,
-	/onSessionShutdown: \(_event: \{ reason: string \}\) => \{\s*implementationPending = false;[\s\S]*?lastImplementationStopReason = undefined;\s*lastImplementationReport = undefined;\s*resetImplementationTranscript\(\);\s*stopActiveProgressWidget\(\);\s*runningProgressWidget = undefined;\s*restoreReadOnlyProviderEnv\(\);\s*cleanupTrackedProcesses\(\);/,
+	/onSessionShutdown: \(_event: \{ reason: string \}\) => \{[\s\S]*?implementationPending = false;[\s\S]*?verificationInFlight = false;[\s\S]*?delegatedWork\.reset\(\);[\s\S]*?resetImplementationTranscript\(\);[\s\S]*?restoreReadOnlyProviderEnv\(\);[\s\S]*?cleanupTrackedProcesses\(\);/,
 );
 
 // ── The read-only verifier subprocess is spawned like every planning agent ──

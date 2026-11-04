@@ -8,6 +8,7 @@ export interface ScannedEntry {
 	type: string;
 	customType?: string;
 	message?: { role?: string; content?: unknown };
+	details?: unknown;
 	targetId?: string;
 	replacement?: unknown;
 }
@@ -58,5 +59,28 @@ export function collectOmissionDrafts(
 
 export function buildVerificationPendingMessage(planFilePath: string | undefined): string {
 	const target = planFilePath ? ` for ${planFilePath}` : "";
-	return `The implementation turn for the approved plan${target} has finished. Independent read-only verification is pending and runs out of band. Treat the implementation as unverified until the verifier reports.`;
+	return `The implementation turn for the approved plan${target} has finished. MoA Fusion runs independent read-only verification automatically once all delegated work has reported, and records the result in this session. Do not start, wait for, or poll a verifier yourself. Treat the implementation as unverified until that result is recorded.`;
+}
+
+export type VerificationOutcomeStatus = "passed" | "accepted" | "skipped" | "inconclusive" | "failed" | "exhausted" | "cancelled";
+
+export interface VerificationOutcomeMessageInput {
+	planFilePath?: string;
+	status: VerificationOutcomeStatus;
+	verdict?: string;
+	verifierLabel?: string;
+	selfCheck?: boolean;
+	reportPath?: string;
+	handoffPath?: string;
+}
+
+/** Build the durable session-context note that closes the pending-verification state. */
+export function buildVerificationResultMessage(input: VerificationOutcomeMessageInput): string {
+	const parts = [`Verification ${input.status}`];
+	if (input.planFilePath) parts.push(`for ${input.planFilePath}`);
+	if (input.verdict) parts.push(`(verdict: ${input.verdict})`);
+	if (input.verifierLabel) parts.push(`by ${input.verifierLabel}${input.selfCheck ? " (self-check)" : ""}`);
+	if (input.reportPath) parts.push(`report: ${input.reportPath}`);
+	if (input.handoffPath) parts.push(`handoff: ${input.handoffPath}`);
+	return `${parts.join(" — ")}. No verification is pending.`;
 }

@@ -7,7 +7,7 @@ import {
 	isModelRef,
 	isThinkingLevel,
 	modelRefLabel,
-	TRIGGER_TURN,
+	kickoffDelivery,
 } from "../shared/modelRefs.ts";
 import { getPlan, getPlansDirectory, getRepoPlanDirectory, isValidPlanSlug } from "../planning/planFile.ts";
 import { showImplementingModelPicker } from "../ui/moaModelPicker.ts";
@@ -190,7 +190,7 @@ export function resolveHandoffPlan(handoff: ImplementationHandoff, repoCwd?: str
  * available, so no per-call capability flag has to be threaded through.
  */
 const SUBAGENT_DELEGATION_DIRECTIVE =
-	"Where your environment provides a subagent/task tool, delegate independent, well-scoped pieces of this plan — codebase exploration, edits confined to disjoint files, running a test suite — launching independent ones in parallel; keep ownership of integration and of any file two steps touch, and never rely on a delegated result you have not read back. If no such tool is available, proceed directly.";
+	"Where your environment provides a subagent/task tool, delegate independent, well-scoped pieces of this plan — codebase exploration, edits confined to disjoint files, running a test suite — launching independent ones in parallel; keep ownership of integration and of any file two steps touch, and never rely on a delegated result you have not read back. If no such tool is available, proceed directly. Finish only after every delegated child has reported and its result is integrated: if your tool launches children in the background, end a turn only to wait for their completion notices, never with your final summary. Do not delegate, start, or wait for the final verification of this plan — MoA Fusion runs an independent read-only verifier automatically once your work and all delegated work have finished.";
 
 export function buildImplementationKickoffMessage(
 	plan: string,
@@ -259,7 +259,7 @@ export async function runImplementationRetryFlow(
 			: "The previous implementation attempt failed. Review the current state of the code and continue implementing the approved plan.";
 		await host.pi.sendUserMessage(
 			buildImplementationKickoffMessage(plan, handoff.planFilePath, note),
-			TRIGGER_TURN,
+			kickoffDelivery(ctx),
 		);
 		return;
 	}
@@ -308,7 +308,7 @@ export async function runImplementationRetryFlow(
 		const note = `Switched implementation model to ${modelRefLabel(newSelection.ref)}. Review the current state of the code and continue implementing the approved plan.`;
 		await host.pi.sendUserMessage(
 			buildImplementationKickoffMessage(plan, handoff.planFilePath, note),
-			TRIGGER_TURN,
+			kickoffDelivery(ctx),
 		);
 	}
 }

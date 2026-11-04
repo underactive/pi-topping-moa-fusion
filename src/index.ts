@@ -1,5 +1,3 @@
-import * as fs from "node:fs";
-import * as path from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Key } from "@earendil-works/pi-tui";
 
@@ -10,15 +8,14 @@ import {
 	resolveHandoffPlan,
 	type ImplementationHandoff,
 } from "./moa/implementationRetry.ts";
-import { modelRefLabel, TRIGGER_TURN } from "./shared/modelRefs.ts";
+import { kickoffDelivery, modelRefLabel } from "./shared/modelRefs.ts";
 import { loadMoaConfig } from "./config/settings.ts";
-import { getPlanFilePath, getRepoPlanDirectory, isApprovedRepoPlanFilename, isValidPlanSlug, readRepoPlanFile, saveRepoPlanFile } from "./planning/planFile.ts";
+import { getPlanFilePath, readRepoPlanFile, saveRepoPlanFile } from "./planning/planFile.ts";
+import { chooseAndReviewSavedPlan } from "./planning/savedPlanReview.ts";
 import { showImplementingModelPicker } from "./ui/moaModelPicker.ts";
-import { showPlanReview } from "./ui/planReviewOverlay.ts";
 import { showMoaSetup } from "./ui/moaSetupOverlay.ts";
 import { runCriteriaGeneration } from "./moa/verificationCriteria.ts";
 import { resolveHeadCommit } from "./moa/verifyGate.ts";
-import { stripSynthSections } from "./moa/verdicts.ts";
 import { runInteractiveOpinion, type OpinionHost } from "./opinion/runOpinion.ts";
 import { runInteractiveDebate } from "./debate/runDebate.ts";
 import { createSpecRunner } from "./spec/runSpec.ts";
@@ -104,87 +101,18 @@ export default function mfPlanExtension(pi: ExtensionAPI): void {
 			}
 
 			if (!plan) {
-				// Fall back to scanning repo plan directory for saved plans
-				const repoDir = getRepoPlanDirectory(ctx.cwd);
-				let planFiles: { filename: string; fullPath: string; mtime: number; slug: string }[] = [];
-				try {
-					if (fs.existsSync(repoDir)) {
-						const entries = fs.readdirSync(repoDir);
-						planFiles = entries
-							.filter(isApprovedRepoPlanFilename)
-							.map((file) => {
-								const slug = file.slice(0, -"__plan.md".length);
-								const fullPath = path.join(repoDir, file);
-								const stat = fs.statSync(fullPath);
-								return { filename: file, fullPath, mtime: stat.mtimeMs, slug };
-							})
-							.filter((file) => isValidPlanSlug(file.slug))
-							.sort((a, b) => b.mtime - a.mtime);
-					}
-				} catch {
-					// Fall through if reading directory fails
-				}
-
-				if (planFiles.length === 0) {
-					ctx.ui.notify("No approved plan found — run /mf-plan first.", "warning");
-					return;
-				}
-
-				if (!ctx.hasUI) {
-					ctx.ui.notify("No in-session approved plan found — run /mf-plan in an interactive session first.", "warning");
-					return;
-				}
-
-				const options = planFiles.map((f) => f.slug);
-				const selectedSlug = await ctx.ui.select("Select plan found on disk to review:", options);
-				if (!selectedSlug) return;
-				const chosenFile = planFiles.find((f) => f.slug === selectedSlug);
-				if (!chosenFile) {
-					ctx.ui.notify("Selected plan could not be resolved.", "error");
-					return;
-				}
-
-				let diskPlan: string;
-				try {
-					diskPlan = fs.readFileSync(chosenFile.fullPath, "utf8");
-				} catch {
-					ctx.ui.notify(`Failed to read plan from ${chosenFile.fullPath}.`, "error");
-					return;
-				}
-
-				// Plans found on disk are repo artifacts, not something this session's user
-				// necessarily authored or has seen — require an explicit content review
-				// before treating one as approved, unlike the in-session handoff above.
-				let approved = false;
-				if (ctx.mode === "tui") {
-					while (true) {
-						const decision = await controller.whileWaitingForUser(ctx, () => showPlanReview(ctx, diskPlan, undefined, chosenFile.slug, false));
-						if (decision === "edit") {
-							const edited = await ctx.ui.editor("Edit Plan", diskPlan);
-							if (edited?.trim()) diskPlan = stripSynthSections(edited.trim());
-							continue;
-						}
-						approved = decision === "approve";
-						break;
-					}
-				} else {
-					approved = await ctx.ui.confirm(
-						`Approve plan found on disk: ${chosenFile.slug}?`,
-						`This plan was found in .pi/mf-plan/ and may not have been written in this session. Review before approving:\n\n${diskPlan}`,
-					);
-				}
-
-				if (!approved) {
-					ctx.ui.notify("Plan not approved — implementation not started.", "warning");
-					return;
-				}
-
-				plan = diskPlan;
-				filePath = chosenFile.fullPath;
+				const saved = await chooseAndReviewSavedPlan(
+					ctx,
+					(task) => controller.whileWaitingForUser(ctx, task),
+					{ notApprovedNotice: "Plan not approved — implementation not started." },
+				);
+				if (!saved) return;
+				plan = saved.plan;
+				filePath = saved.fullPath;
 				handoff = {
 					plan,
 					planFilePath: filePath,
-					repoPlanSlug: chosenFile.slug,
+					repoPlanSlug: saved.slug,
 					model: ctx.model,
 					timestamp: Date.now(),
 				};
@@ -261,8 +189,15 @@ export default function mfPlanExtension(pi: ExtensionAPI): void {
 			const note = "This is a manual resume of the approved plan.";
 			await pi.sendUserMessage(
 				buildImplementationKickoffMessage(plan, filePath, note),
-				TRIGGER_TURN,
+				kickoffDelivery(ctx),
 			);
+		},
+	});
+	pi.registerCommand("mf-plan-verify", {
+		description: "Verify the working tree against the last approved MoA plan now, without re-implementing",
+		handler: async (_args, ctx) => {
+			if (controller.questionnaireBusy(ctx)) return;
+			await controller.verifyNow(ctx);
 		},
 	});
 	// Secondary cancel trigger, and the only one in the mf_plan_subagent
@@ -296,6 +231,7 @@ export default function mfPlanExtension(pi: ExtensionAPI): void {
 	pi.on("message_start", controller.onMessageStart);
 	pi.on("message_update", controller.onMessageUpdate);
 	pi.on("tool_execution_start", controller.onToolExecutionStart);
+	pi.on("tool_execution_end", controller.onToolExecutionEnd);
 	pi.on("message_end", controller.onMessageEnd);
 	pi.on("agent_before_settle", controller.onAgentBeforeSettle);
 	pi.on("agent_settled", controller.onAgentSettled);

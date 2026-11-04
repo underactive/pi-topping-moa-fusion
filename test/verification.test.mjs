@@ -23,6 +23,7 @@ const {
 	buildVerificationDecisionPrompt,
 	formatVerificationReport,
 	formatVerifierFailure,
+	isVerifierStartFailure,
 	parseVerificationVerdict,
 	splitIntoParagraphs,
 	deriveCriteriaVerdict,
@@ -99,6 +100,9 @@ None.
 	});
 	assert.match(providerError, /verifier provider error/);
 	assert.match(providerError, /model rejected by provider/);
+	assert.equal(isVerifierStartFailure({ failed: true, stopReason: "error", assistantStarted: true, messageCount: 1 }), true, "a provider error remains eligible for failover after assistant start");
+	assert.equal(isVerifierStartFailure({ failed: true, stopReason: "error", assistantStarted: false, messageCount: 2 }), true, "the error stop reason is sufficient regardless of assistant-start timing");
+	assert.equal(isVerifierStartFailure({ failed: false, cancelled: true, stopReason: "error", assistantStarted: true, messageCount: 1 }), false, "cancellation never advances the verifier chain");
 
 	const stderrFallback = formatVerifierFailure({
 		exitCode: 0,
@@ -354,8 +358,8 @@ None.
 	// runImplementationVerification (driven by a verifier subprocess, so not unit
 	// invocable); assert by source contract that they still notify and finish
 	// without entering the decision loop.
-	assert.match(source, /if \(verificationPassed\(parsed\.verdict, scriptResults\)\) \{[\s\S]*?Verification passed[\s\S]*?finish\("done"\);/, "the success path notifies and finishes without a decision");
-	assert.match(source, /Repair rounds are exhausted\.[\s\S]*?finish\("done"\);/, "the exhausted-repair path notifies and finishes without a decision");
+	assert.match(source, /if \(verificationPassed\(parsed\.verdict, scriptResults\)\) \{[\s\S]*?Verification passed[\s\S]*?finish\("done",\s*\{\s*status: "passed"/, "the success path records its outcome without a decision");
+	assert.match(source, /Repair rounds are exhausted\.[\s\S]*?finish\("done",\s*\{\s*status: "exhausted"/, "the exhausted-repair path records its outcome without a decision");
 	assert.match(source, /verification-handoff/, "the exhausted-repair path persists a handoff file");
 	assert.match(source, /Continue fix\/verification using the handoff file:/, "the exhaustion notification includes the handoff path");
 	assert.match(
@@ -370,11 +374,14 @@ None.
 	);
 	assert.match(source, /Verification failed \(\$\{verifierLabel\}\)/, "the full failure is notified before recovery choices");
 	assert.match(source, /Verification could not complete \(\$\{verifierLabel\}\): \$\{titleReason\}/, "the dialog includes model and capped reason");
-	assert.match(source, /Retry with \$\{modelRefLabel\(config\.synthesizer\)\}/, "the synthesizer fallback is offered");
-	assert.match(source, /activeVerifierThinking = config\.thinkingOverrides\[modelRefLabel\(synthesizer\)\] \?\? activeVerifierThinking/);
+	assert.match(source, /\["Choose another verifier model", "Retry verification", "Skip verification"\]/, "the exhausted chain offers a TUI picker and retry");
+	assert.match(source, /activeVerifierThinking = candidate\.thinking/);
+	assert.match(source, /startTimeoutMs: VERIFIER_PREFLIGHT_START_TIMEOUT_MS/);
+	assert.match(source, /isVerifierStartFailure\(outcome\)/);
+	assert.match(source, /> Verified by \$\{modelRefLabel\(activeVerifier\)\} after/);
 	assert.match(
 		source,
-		/if \(!outcome\.cancelled && host\.getPlanRepoSlug\(\)\) \{[\s\S]*?saveRepoPlanFile\([\s\S]*?if \(outcome\.cancelled \|\| outcome\.failed\)/,
+		/if \(!outcome\.cancelled && host\.getPlanRepoSlug\(\)\) \{[\s\S]*?saveRepoPlanFile\([\s\S]*?if \(outcome\.cancelled\)/,
 		"failed reports are persisted before recovery handling",
 	);
 
@@ -689,12 +696,9 @@ try {
 	rmSync(tempRoot, { recursive: true, force: true });
 }
 
-// ── verifier fallback re-tints both the widget row and the subprocess ─────
-// A runtime drive of runImplementationVerification through the synthesizer
-// fallback path, recording the thinking level handed to every switchToVerifying
-// activation and every verifier subprocess launch. After the fallback, both the
-// Verify row and the subprocess must switch to the fallback verifier's level and
-// stay in sync — never a stale hue from the original verifier.
+// ── automatic verifier failover re-tints the widget row and subprocess ─────
+// A runtime drive moves from a failed preflight to the configured synthesizer
+// without opening a dialog, keeping the Verify row and subprocess thinking in sync.
 {
 	const prevAgentDir = process.env.PI_CODING_AGENT_DIR;
 	const workRoot = mkdtempSync(path.join(tmpdir(), "moa-verify-fallback-cwd-"));
@@ -716,6 +720,7 @@ try {
 		const widgetThinking = []; // [status, thinking] per switchToVerifying activation
 		const subprocessThinking = []; // thinkingOverride handed to each verifier launch
 		const notifications = [];
+		let selectCalls = 0;
 
 		const widget = {
 			setActivePhase: () => {},
@@ -750,8 +755,7 @@ try {
 					fg: (color, text) => `<fg:${color}>${text}</fg>`,
 					bg: (color, text) => `<bg:${color}>${text}</bg>`,
 				},
-				// The failure-recovery dialog: choose the synthesizer fallback option.
-				select: async (_title, opts) => opts.find((option) => /^Retry with /.test(option)),
+				select: async (_title, opts) => { selectCalls++; return opts[0]; },
 			},
 		};
 
@@ -789,10 +793,12 @@ try {
 
 		await runImplementationVerification(ctx, host, handoff, "Implemented.", { runSingleAgent });
 
-		// Three subprocess launches: the failing preflight, then the fallback
-		// preflight and the fallback verification.
+		// Three subprocess launches: the failing preflight, then the next
+		// candidate's preflight and verification; automatic failover is dialog-free.
 		assert.deepEqual(subprocessThinking, ["low", "xhigh", "xhigh"],
 			"the initial verifier subprocess runs at the handoff level, and both fallback launches at the fallback level");
+		assert.equal(selectCalls, 0, "automatic failover does not open the recovery dialog");
+		assert.ok(notifications.some((message) => /Verifier test\/verifier-model could not start .*verifying with test\/synth-model instead/.test(message)), "the failover warning names the replacement verifier");
 
 		// The Verify row is re-tinted to match at every activation.
 		assert.deepEqual(widgetThinking[0], ["running project checks", "low"], "the initial project-checks row uses the handoff verifier level");

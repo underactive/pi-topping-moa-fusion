@@ -24,6 +24,8 @@ export interface SingleResult {
 	model?: string;
 	stopReason?: string;
 	errorMessage?: string;
+	/** Set when the child emitted its first assistant message_start event. */
+	assistantStarted?: boolean;
 	/**
 	 * Live one-line description of the agent's most recent tool call (e.g.
 	 * `grep  "handleRequest"`). Transient — updated as the subprocess streams

@@ -16,6 +16,7 @@ if (!process.execArgv.includes("--experimental-transform-types")) {
 
 const {
 	buildVerificationPendingMessage,
+	buildVerificationResultMessage,
 	collectOmissionDrafts,
 	isPlanInstructionEntry,
 	isPlanModeInstructionText,
@@ -33,6 +34,14 @@ assert.equal(isPlanInstructionEntry({ id: "b", type: "message", message: { role:
 assert.equal(isPlanInstructionEntry({ id: "c", type: "custom_message", customType: "mf-plan-exit" }), false);
 assert.equal(isVerificationPendingEntry({ type: "custom_message", customType: "mf-plan-verification-pending" }), true);
 assert.match(buildVerificationPendingMessage("/tmp/plan.md"), /\/tmp\/plan\.md/);
+assert.match(buildVerificationPendingMessage("/tmp/plan.md"), /automatically once all delegated work has reported/);
+assert.doesNotMatch(buildVerificationPendingMessage("/tmp/plan.md"), /Run \/mf-plan/);
+const resultMessage = buildVerificationResultMessage({
+	planFilePath: "/tmp/plan.md", status: "passed", verdict: "complete", verifierLabel: "test/verifier",
+	selfCheck: true, reportPath: ".pi/mf-plan/demo__verification.md",
+});
+assert.match(resultMessage, /passed.*complete.*test\/verifier.*self-check/);
+assert.ok(resultMessage.endsWith("No verification is pending."));
 
 const candidates = [
 	{ id: "one", type: "custom_message", customType: "mf-plan-context" },
@@ -122,6 +131,19 @@ try {
 	assert.equal(markerDraft.display, false);
 	assert.ok(markerDraft.content.length > 0);
 
+	const delegatedMarker = makeHarness();
+	delegatedMarker.controller.setImplementationHandoff(handoff);
+	delegatedMarker.controller.markImplementationPending(delegatedMarker.ctx);
+	delegatedMarker.controller.onToolExecutionEnd({
+		toolName: "subagent",
+		isError: false,
+		result: { details: { mode: "single", results: [], asyncId: "pending-child" } },
+	});
+	delegatedMarker.controller.onMessageEnd({ message: { role: "assistant", stopReason: "stop", content: "waiting for child" } }, delegatedMarker.ctx);
+	const delegatedBoundary = delegatedMarker.controller.onAgentBeforeSettle(boundary(), delegatedMarker.ctx);
+	assert.ok(delegatedBoundary.entries.some((entry) => entry.type === "custom_message" && entry.customType === "mf-plan-verification-pending"),
+		"a delegated-work deferral persists the verification-pending marker");
+
 	function assertNoMarker(configure, event = boundary()) {
 		const harness = makeHarness();
 		harness.controller.setImplementationHandoff(handoff);
@@ -152,10 +174,17 @@ try {
 
 	const resume = makeHarness(markerBranch);
 	await resume.controller.onSessionStart({}, resume.ctx);
-	assert.equal(resume.notifications.some(({ message }) => /mf-plan-implement/.test(message)), true);
+	assert.equal(resume.notifications.some(({ message }) => /mf-plan-verify/.test(message)), true);
 	const resolvedResume = makeHarness([...markerBranch, { id: "omit", type: "context_edit", targetId: "pending", replacement: null }]);
 	await resolvedResume.controller.onSessionStart({}, resolvedResume.ctx);
-	assert.equal(resolvedResume.notifications.some(({ message }) => /mf-plan-implement/.test(message)), false);
+	assert.equal(resolvedResume.notifications.some(({ message }) => /mf-plan-verify/.test(message)), false);
+
+	const staleMarker = makeHarness();
+	const filtered = await staleMarker.controller.onContext({ messages: [
+		{ role: "custom", customType: "mf-plan-verification-pending", content: "stale" },
+		{ role: "user", content: "hello" },
+	] });
+	assert.deepEqual(filtered.messages.map((message) => message.content), ["hello"], "a stale pending marker is removed from normal context");
 
 	const fallback = makeHarness();
 	fallback.ctx.sessionManager = { getEntries: () => [] };

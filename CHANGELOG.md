@@ -5,10 +5,21 @@
 ### Added
 
 - The verification repair dialog offers *Send verifier findings to a different model* in the TUI, after *Send verifier findings to the implementer*. It opens the implementing model/thinking picker, switches the session to the pick, saves it as the default implementer, shows it in the table's Implement band and row, and sends the repair round to it with a note about the switch. It uses one repair round, like the plain send. Cancelling the picker, or picking a model pi cannot switch to (not in the registry, or no API key), reopens the dialog without using a round.
+- Added `/mf-plan-verify` to verify the current working tree against an approved plan without re-implementing. When no in-session handoff is available, it lists saved plans and requires explicit review before verification.
+- Added a hidden verification outcome message for terminal statuses, resolving the pending marker in subsequent model context.
+- Added automatic verifier failover through the configured verifier, synthesizer, implementer, and session model, with self-checks labelled.
 
 ### Changed
 
 - `applyImplementingSelection`, and the `MoaRunHost` and `InteractivePlanModeHost` methods of the same name, now resolve to whether the session model switched. Existing callers ignore the result.
+- The delegation directive now requires delegated children to report and be integrated before the implementer finishes, and prohibits implementers from starting or waiting for final verification. The pending-marker wording now explains automatic verification and the recorded outcome.
+- Verifier preflight now has a 90-second first-assistant-response deadline and automatically advances through eligible verifier candidates before offering a manual TUI picker. Every non-cancelled failed full run tries the remaining candidates before recovery; diagnostics distinguish startup failures from other full-run failures. Provider errors after an assistant message starts also advance the chain. The verifier row and subprocess use the same candidate thinking level.
+
+### Fixed
+
+- Verification no longer races outstanding asynchronous delegated subagents; a settled implementation waits for their completion notice, while `/mf-plan-verify` can explicitly override that deferral.
+- Cancel and tool-stop skips now explain why verification did not start when both an implementation handoff and verifier are configured; cases without a handoff remain silent.
+- Repair kickoffs use follow-up delivery when another turn is already running, instead of attempting to start a concurrent turn.
 
 ## [0.6.0]
 

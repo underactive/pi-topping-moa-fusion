@@ -13,6 +13,11 @@ export type SendUserMessageOptions = { deliverAs?: "steer" | "followUp"; trigger
 export const TRIGGER_TURN: SendUserMessageOptions = { triggerTurn: true };
 export const FOLLOW_UP: SendUserMessageOptions = { deliverAs: "followUp" };
 
+/** Trigger a fresh turn only when idle; otherwise queue the kickoff after the active turn. */
+export function kickoffDelivery(ctx: { isIdle?: () => boolean }): SendUserMessageOptions {
+	return ctx.isIdle?.() === false ? FOLLOW_UP : TRIGGER_TURN;
+}
+
 /**
  * Anonymous slot label substituted for the real `modelRefLabel(ref)` in the
  * synthesizer's input ONLY. Blinding prevents the synthesizer from favoring a

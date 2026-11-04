@@ -141,6 +141,31 @@ export function isApprovedRepoPlanFilename(file: string): boolean {
 	return file.endsWith("__plan.md");
 }
 
+export interface ApprovedRepoPlanFile {
+	filename: string;
+	fullPath: string;
+	mtime: number;
+	slug: string;
+}
+
+/** List saved approved plans newest first, ignoring invalid names and unreadable entries. */
+export function listApprovedRepoPlans(repoCwd: string): ApprovedRepoPlanFile[] {
+	const repoDir = getRepoPlanDirectory(repoCwd);
+	try {
+		return fs.readdirSync(repoDir)
+			.filter(isApprovedRepoPlanFilename)
+			.map((filename) => {
+				const slug = filename.slice(0, -"__plan.md".length);
+				const fullPath = path.join(repoDir, filename);
+				return { filename, fullPath, mtime: fs.statSync(fullPath).mtimeMs, slug };
+			})
+			.filter((file) => isValidPlanSlug(file.slug))
+			.sort((a, b) => b.mtime - a.mtime);
+	} catch {
+		return [];
+	}
+}
+
 export function repoPlanDisplayPath(baseSlug: string, kind: RepoPlanFileKind): string {
 	if (!isValidPlanSlug(baseSlug)) throw new Error("Invalid repository plan slug");
 	return `${CONFIG_DIR_NAME}/mf-plan/${baseSlug}${repoPlanSuffix(kind)}.md`;

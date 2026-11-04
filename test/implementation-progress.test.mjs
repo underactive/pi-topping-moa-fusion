@@ -455,6 +455,76 @@ try {
 		}
 	}
 
+	// ── delegated work defers settle, then a wake turn dispatches verification ──
+	{
+		const previousConfig = loadMoaConfig();
+		saveMoaConfig({ ...previousConfig, verifier: SYNTHESIZER });
+		try {
+			const { ctx, state, controller, widget } = adoptedRun();
+			controller.setImplementationHandoff({
+				...HANDOFF,
+				plan: "",
+				planFilePath: path.join(agentDir, ".pi", "mf-plan", "missing-plan.md"),
+				verifier: SYNTHESIZER,
+			});
+			controller.onToolExecutionEnd({
+				type: "tool_execution_end",
+				toolCallId: "subagent-1",
+				toolName: "subagent",
+				args: {},
+				result: { details: { mode: "single", results: [], asyncId: "async-child-1" } },
+				isError: false,
+			}, ctx);
+			runTurn(controller, ctx);
+			controller.onAgentBeforeSettle(boundary(), ctx);
+			controller.onAgentSettled({ type: "agent_settled", aborted: false }, ctx);
+
+			assert.ok(controller.isImplementationPending(), "deferred verification keeps implementation pending");
+			assert.equal(implementRow(widget).state, "working");
+			assert.match(implementRow(widget).statusText, /waiting for 1 delegated subagent run/);
+			assert.equal(state.notices.filter((n) => /Verification will start once 1 delegated subagent run/.test(n.msg)).length, 1);
+			assert.ok(state.notices.some((n) => /Run \/mf-plan-verify to verify now/.test(n.msg)));
+
+			controller.onMessageEnd({
+				type: "message_end",
+				message: {
+					role: "custom",
+					customType: "subagent-notify",
+					details: { runs: [{ runId: "async-child-1" }] },
+				},
+			}, ctx);
+			runTurn(controller, ctx, { message: assistantMessage({ content: [{ type: "text", text: "Integrated the child result." }] }) });
+			controller.onAgentBeforeSettle(boundary(), ctx);
+			controller.onAgentSettled({ type: "agent_settled", aborted: false }, ctx);
+			await new Promise((resolve) => setImmediate(resolve));
+
+			assert.equal(controller.isImplementationPending(), false, "the wake turn consumes the deferred implementation state");
+			assert.ok(state.notices.some((n) => /approved plan content could not be retrieved/.test(n.msg)), "the wake turn dispatches verification after the child notice");
+			controller.onSessionShutdown({ reason: "test" });
+		} finally {
+			saveMoaConfig(previousConfig);
+		}
+	}
+
+	// ── cancellation and tool-stop notices require a handoff, not just a verifier ──
+	{
+		const previousConfig = loadMoaConfig();
+		saveMoaConfig({ ...previousConfig, verifier: SYNTHESIZER });
+		try {
+			for (const stopReason of ["toolUse", "aborted"]) {
+				const { ctx, state, controller } = adoptedRun();
+				controller.setImplementationHandoff(undefined);
+				runTurn(controller, ctx, { message: assistantMessage({ stopReason }) });
+				controller.onAgentBeforeSettle(boundary({ outcome: stopReason === "aborted" ? "aborted" : "completed" }), ctx);
+				controller.onAgentSettled({ type: "agent_settled", aborted: stopReason === "aborted" }, ctx);
+				assert.equal(state.notices.some((n) => /Verification did not start/.test(n.msg)), false, `${stopReason} without a handoff is silent`);
+				controller.onSessionShutdown({ reason: "test" });
+			}
+		} finally {
+			saveMoaConfig(previousConfig);
+		}
+	}
+
 	// ── resumed table reads the setting once when it is constructed ───────
 	{
 		const { ctx, state } = fakeCtx();

@@ -107,8 +107,13 @@ try {
 	assert.ok(defaultKickoff.includes("User has approved your plan."));
 	assert.ok(defaultKickoff.includes("Your plan has been saved to: /path/to/file.md"));
 	assert.ok(defaultKickoff.includes("## Approved Plan:\n# My Plan"));
-	// The kickoff message carries the subagent delegation directive on every path.
+	// The kickoff preserves the delegation directive and requires child integration
+	// before ending, while leaving final verification to the automatic verifier.
 	assert.ok(defaultKickoff.includes("delegate independent, well-scoped pieces"));
+	assert.ok(defaultKickoff.includes("Finish only after every delegated child has reported and its result is integrated"));
+	assert.ok(defaultKickoff.includes("end a turn only to wait for their completion notices, never with your final summary"));
+	assert.ok(defaultKickoff.includes("Do not delegate, start, or wait for the final verification of this plan"));
+	assert.ok(defaultKickoff.includes("MoA Fusion runs an independent read-only verifier automatically once your work and all delegated work have finished."));
 
 	const noteKickoff = buildImplementationKickoffMessage("# My Plan", "/path/to/file.md", "Previous attempt failed.");
 	assert.ok(noteKickoff.startsWith("Previous attempt failed.\n\nUser has approved your plan."));
