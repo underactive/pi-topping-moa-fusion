@@ -1,6 +1,7 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import { Key, Markdown, matchesKey, stripTerminalSequences, truncateToWidth, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
+import { BLOCKED_ON_USER } from "./programStatus.ts";
 import { shortModelName, type ModelRef } from "../shared/modelRefs.ts";
 import type { MfPlanInfo, PlanReviewDecision } from "../moa/planInfo.ts";
 import { ROUNDED_SINGLE_BOX, createFrame, ratioViewport, safeRenderWidth } from "./chrome.ts";
@@ -110,6 +111,7 @@ export async function showPlanReview(
 		(tui, theme, _keybindings, done) => new PlanReviewOverlay(tui, theme, planMarkdown, moaInfo, ctx.cwd, planName, allowChat, labels, done),
 		{
 			overlay: true,
+			blocked: BLOCKED_ON_USER,
 			overlayOptions: {
 				anchor: "center",
 				width: "90%",

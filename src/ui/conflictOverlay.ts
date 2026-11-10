@@ -28,6 +28,7 @@ import {
 	type Component,
 	type TUI,
 } from "@earendil-works/pi-tui";
+import { BLOCKED_ON_USER } from "./programStatus.ts";
 import { autoReconciledAnswers, optionOutcome, recommendedOption } from "../decision/materiality.ts";
 import { CHAT_VALUE, chatOption, type Conflict, type ConflictAnswer, type ConflictOption } from "../moa/conflicts.ts";
 import {
@@ -68,6 +69,7 @@ export async function showConflictReview(
 		(tui, theme, _keybindings, done) => new ConflictReviewComponent(tui, theme, conflicts, autoReconciled, done),
 		{
 			overlay: true,
+			blocked: BLOCKED_ON_USER,
 			overlayOptions: {
 				anchor: "center",
 				width: "80%",

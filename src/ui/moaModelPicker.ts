@@ -46,6 +46,7 @@ import {
 	ratioViewport,
 	wrapWords,
 } from "./chrome.ts";
+import { BLOCKED_ON_USER } from "./programStatus.ts";
 import { PLAN_OVERLAY_OPTIONS } from "./menu.ts";
 import { createMoaModelPicker, type TwoPaneModelThinking } from "./twoPaneModelThinking.ts";
 import { getModelCatalogue, smartTruncateModelLabel } from "@underactive/pi-topping-primitives/models";
@@ -808,6 +809,7 @@ export async function showMoaModelPicker(
 			),
 		{
 			overlay: true,
+			blocked: BLOCKED_ON_USER,
 			overlayOptions: {
 				anchor: "center",
 				width: "82%",

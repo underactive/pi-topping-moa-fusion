@@ -1,6 +1,7 @@
 import type { ExtensionContext, KeybindingsManager, Theme } from "@earendil-works/pi-coding-agent";
 import { getMarkdownTheme, keyHint } from "@earendil-works/pi-coding-agent";
 import { Key, Markdown, matchesKey, stripTerminalSequences, type Component, type TUI } from "@earendil-works/pi-tui";
+import { BLOCKED_ON_USER } from "./programStatus.ts";
 import { stripControlCharacters } from "../shared/controlChars.ts";
 import { ROUNDED_SINGLE_BOX, createFrame, ratioViewport, safeRenderWidth } from "./chrome.ts";
 
@@ -22,6 +23,7 @@ export async function showVerificationFindings(ctx: ExtensionContext, findingsMa
 		(tui, theme, keybindings, done) => new VerificationFindingsOverlay(tui, theme, keybindings, findingsMarkdown, done),
 		{
 			overlay: true,
+			blocked: BLOCKED_ON_USER,
 			overlayOptions: {
 				anchor: "center",
 				width: "90%",

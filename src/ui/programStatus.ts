@@ -13,6 +13,18 @@ export const PROGRAM_STATUS_RESTING_GRACE_MS = 1_000;
 /** Re-assert MoA status after pi reports from its event handlers. */
 export const PI_REPORT_SETTLE_MS = 500;
 
+/**
+ * The one "blocked on the user" record MoA reports. Both writers use it: the
+ * bridge (via `deriveMoaProgramStatus`) and pi itself, through the `blocked`
+ * option of `ctx.ui.custom()` (pi 1.5.1+). They produce the same record on
+ * purpose, so a wait both of them cover cannot flip between two messages. Hosts
+ * that predate the option ignore it and the bridge alone reports, as before.
+ */
+export const BLOCKED_ON_USER = {
+	kind: "question",
+	message: "MoA Fusion is waiting for you",
+} as const satisfies Pick<ProgramStatus, "kind" | "message">;
+
 /** Temporary widget used to capture pi's terminal status sink. */
 export const PROBE_WIDGET_KEY = "mf-plan-program-status-probe";
 
@@ -67,7 +79,7 @@ export type MoaProgramStatus =
 /** Resolve which reporter owns the terminal status for the current MoA state. */
 export function deriveMoaProgramStatus(activity: MoaActivity): MoaProgramStatus {
 	if (activity.awaitingUser) {
-		return { owner: "moa", status: { state: "blocked", kind: "question", message: "MoA Fusion is waiting for you" } };
+		return { owner: "moa", status: { state: "blocked", ...BLOCKED_ON_USER } };
 	}
 	if (activity.piRunActive) return { owner: "pi" };
 	if (activity.inFlight) {
@@ -80,7 +92,7 @@ export function deriveMoaProgramStatus(activity: MoaActivity): MoaProgramStatus 
 	// Without a widget, leave dialogs to pi's reporter rather than masking them.
 	if (!activity.widget) return { owner: "yield" };
 	if (activity.widget.waiting) {
-		return { owner: "moa", status: { state: "blocked", kind: "question", message: "MoA Fusion is waiting for you" } };
+		return { owner: "moa", status: { state: "blocked", ...BLOCKED_ON_USER } };
 	}
 	return {
 		owner: "moa",

@@ -1,5 +1,6 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Key, matchesKey, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
+import { BLOCKED_ON_USER } from "./programStatus.ts";
 import { loadMoaConfig, type MoaConfig } from "../config/settings.ts";
 import { modelRefLabel, type ModelRef, type ThinkingLevel } from "../shared/modelRefs.ts";
 import {
@@ -261,6 +262,7 @@ export async function showDebateModelPicker(
 			new DebateModelPickerComponent(tui, theme, available, defaults, saved, currentThinking, ctx, done),
 		{
 			overlay: true,
+			blocked: BLOCKED_ON_USER,
 			overlayOptions: {
 				anchor: "center",
 				width: "82%",

@@ -9,6 +9,7 @@ import {
 	type TUI,
 	visibleWidth,
 } from "@earendil-works/pi-tui";
+import { BLOCKED_ON_USER } from "./programStatus.ts";
 import { fitVisible, SELECTOR, wrapWords } from "./chrome.ts";
 
 /** A boolean setting that can be changed with Space. */
@@ -497,7 +498,7 @@ export class MenuComponent implements Component {
 export async function showMenu<T extends Record<string, boolean>>(ctx: ExtensionCommandContext, config: MenuConfig): Promise<MenuResult<T>> {
 	const initialValues = Object.fromEntries(config.sections.flatMap((section) => section.items.filter(isToggleItem).map((item) => [item.id, item.value]))) as T;
 	if (ctx.mode !== "tui") return { applied: false, values: initialValues };
-	return ctx.ui.custom<MenuResult<T>>((tui, theme, _keybindings, done) => new MenuComponent(config, theme, done as (result: MenuResult<Record<string, boolean>>) => void, tui), { overlay: true });
+	return ctx.ui.custom<MenuResult<T>>((tui, theme, _keybindings, done) => new MenuComponent(config, theme, done as (result: MenuResult<Record<string, boolean>>) => void, tui), { overlay: true, blocked: BLOCKED_ON_USER });
 }
 
 // ── Shared custom-overlay prompt handshake ────────────────────────────────
@@ -510,6 +511,7 @@ export async function showMenu<T extends Record<string, boolean>>(ctx: Extension
  */
 export const PLAN_OVERLAY_OPTIONS = {
 	overlay: true,
+	blocked: BLOCKED_ON_USER,
 	overlayOptions: { anchor: "center", width: "90%", minWidth: 50, maxHeight: "70%", margin: 1 },
 } as const;
 
@@ -517,7 +519,7 @@ export const PLAN_OVERLAY_OPTIONS = {
 interface OverlayPromptUi {
 	custom<T>(
 		factory: (tui: TUI, theme: Theme, keybindings: KeybindingsManager, done: (value: T) => void) => Component,
-		options?: { overlay?: boolean; overlayOptions?: OverlayOptions },
+		options?: { overlay?: boolean; overlayOptions?: OverlayOptions; blocked?: { kind: "permission" | "question" | "auth"; message: string } },
 	): Promise<T>;
 }
 

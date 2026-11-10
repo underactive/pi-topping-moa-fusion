@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { join } from "node:path";
 
 import { ExtensionEditorComponent, getAgentDir, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { BLOCKED_ON_USER } from "./programStatus.ts";
 import { CombinedAutocompleteProvider, Container, Editor, Text, type Focusable, type TUI } from "@earendil-works/pi-tui";
 
 type KeybindingsManager = ConstructorParameters<typeof ExtensionEditorComponent>[1];
@@ -83,5 +84,5 @@ export function showPromptEditor(ctx: ExtensionContext, title: string, prefill?:
 	if (ctx.mode !== "tui") return ctx.ui.editor(title, prefill);
 	return ctx.ui.custom<string | undefined>((tui, _theme, keybindings, done) => (
 		new PromptEditorComponent(tui, keybindings, title, prefill, done, ctx.cwd)
-	));
+	), { blocked: BLOCKED_ON_USER });
 }
