@@ -23,6 +23,7 @@
 - Verification no longer races outstanding asynchronous delegated subagents; a settled implementation waits for their completion notice, while `/mf-plan-verify` can explicitly override that deferral.
 - Cancel and tool-stop skips now explain why verification did not start when both an implementation handoff and verifier are configured; cases without a handoff remain silent.
 - Repair kickoffs use follow-up delivery when another turn is already running, instead of attempting to start a concurrent turn.
+- The verification findings popup builds its key hints from the keybindings and theme pi passes to the overlay, instead of pi's module-global `keyHint`, which can belong to a different copy of the pi packages and show default keys instead of the user's bindings. Actions the user has unbound are omitted from the hint row.
 
 ## [0.6.0]
 

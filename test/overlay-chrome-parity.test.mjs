@@ -12,7 +12,7 @@ if (!process.execArgv.includes("--experimental-transform-types")) {
 }
 
 const { initTheme } = await import("@earendil-works/pi-coding-agent");
-const { stripTerminalSequences, visibleWidth } = await import("@earendil-works/pi-tui");
+const { KeybindingsManager, TUI_KEYBINDINGS, stripTerminalSequences, visibleWidth } = await import("@earendil-works/pi-tui");
 const { showCancelOverlay } = await import("../src/ui/cancelOverlay.ts");
 const { formatAgentMarkdown, showObserveOverlay } = await import("../src/ui/observeOverlay.ts");
 const { showConflictReview } = await import("../src/ui/conflictOverlay.ts");
@@ -121,7 +121,8 @@ try {
 	let findingsComponent;
 	await showVerificationFindings({
 		mode: "tui",
-		ui: { custom: async (factory) => { findingsComponent = factory(tui, theme, {}, () => {}); } },
+		// The findings help row reads hints from the injected manager, so give it a real one.
+		ui: { custom: async (factory) => { findingsComponent = factory(tui, theme, new KeybindingsManager(TUI_KEYBINDINGS), () => {}); } },
 	}, "# Verification findings\n\n- Every step landed.");
 	assertRoundedFrame(findingsComponent, "verification findings");
 	findingsComponent.dispose();

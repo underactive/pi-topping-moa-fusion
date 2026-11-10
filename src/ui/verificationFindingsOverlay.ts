@@ -1,9 +1,10 @@
 import type { ExtensionContext, KeybindingsManager, Theme } from "@earendil-works/pi-coding-agent";
-import { getMarkdownTheme, keyHint } from "@earendil-works/pi-coding-agent";
+import { getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import { Key, Markdown, matchesKey, stripTerminalSequences, type Component, type TUI } from "@earendil-works/pi-tui";
 import { BLOCKED_ON_USER } from "./programStatus.ts";
 import { stripControlCharacters } from "../shared/controlChars.ts";
 import { ROUNDED_SINGLE_BOX, createFrame, ratioViewport, safeRenderWidth } from "./chrome.ts";
+import { formatKeyHint } from "./keyHints.ts";
 
 const OVERLAY_HEIGHT_RATIO = 0.9;
 const OVERLAY_MARGIN = 1;
@@ -116,14 +117,16 @@ class VerificationFindingsOverlay implements Component {
 		const position = rendered.length > viewport
 			? ` lines ${this.scrollOffset + 1}-${Math.min(this.scrollOffset + viewport, rendered.length)}/${rendered.length}`
 			: ` ${rendered.length} lines`;
-		// Help reflects the user's configured keybindings, not fixed labels.
+		// Help reflects the user's configured keybindings, read from the manager pi
+		// injected, not fixed labels or a module-global lookup. Unbound actions are omitted.
+		const hint = (id: Parameters<typeof formatKeyHint>[2], description: string) => formatKeyHint(this.keybindings, th, id, description);
 		const help = [
-			keyHint("tui.select.up", "scroll"),
-			keyHint("tui.select.pageDown", "page"),
-			keyHint("tui.altScreen.top", "top"),
-			keyHint("tui.altScreen.bottom", "bottom"),
-			keyHint("tui.select.cancel", "close"),
-		].join(" · ");
+			hint("tui.select.up", "scroll"),
+			hint("tui.select.pageDown", "page"),
+			hint("tui.altScreen.top", "top"),
+			hint("tui.altScreen.bottom", "bottom"),
+			hint("tui.select.cancel", "close"),
+		].filter((entry): entry is string => entry !== undefined).join(" · ");
 		return [
 			frame.top(),
 			frame.row(th.fg("accent", "Verification findings") + th.fg("dim", position)),

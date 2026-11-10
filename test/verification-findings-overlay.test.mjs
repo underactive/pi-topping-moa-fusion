@@ -18,6 +18,7 @@ if (!process.execArgv.includes("--experimental-transform-types")) {
 const { initTheme } = await import("@earendil-works/pi-coding-agent");
 const { KeybindingsManager, TUI_KEYBINDINGS, visibleWidth } = await import("@earendil-works/pi-tui");
 const { showVerificationFindings } = await import("../src/ui/verificationFindingsOverlay.ts");
+const { formatKeyHint, formatKeyText } = await import("../src/ui/keyHints.ts");
 
 initTheme(undefined, false);
 
@@ -61,14 +62,14 @@ const longReport = [
 const wrapParagraph = "This is a deliberately long verifier prose sentence that must re-wrap to a different number of lines depending on the available width of the popup body.";
 const wrapReport = `# Verifier report\n\n${Array.from({ length: 15 }, (_, i) => `Paragraph ${i}: ${wrapParagraph}`).join("\n\n")}\n`;
 
-async function mount(report = longReport) {
+async function mount(report = longReport, manager = keybindings) {
 	let component;
 	let closed = 0;
 	const ctx = {
 		mode: "tui",
 		ui: {
 			custom: async (factory) => {
-				component = factory(fakeTui, theme, keybindings, () => { closed++; });
+				component = factory(fakeTui, theme, manager, () => { closed++; });
 			},
 		},
 	};
@@ -109,6 +110,37 @@ try {
 		assert.ok(rendered.includes("clipboard:") && rendered.includes("cursor:"), "safe findings text remains visible");
 		component.dispose();
 	}
+
+	// The help row reads the keybindings pi injected into the factory, not a
+	// module-global lookup that can belong to another copy of the pi packages.
+	// The global manager keeps its defaults here, so a hint showing the override
+	// can only have come from the injected one.
+	{
+		const custom = new KeybindingsManager(TUI_KEYBINDINGS, {
+			"tui.select.cancel": "ctrl+q",
+			"tui.select.pageDown": [],
+			"tui.altScreen.top": ["alt+k", "ctrl+home"],
+		});
+		const { component } = await mount(longReport, custom);
+		const help = component.render(160).at(-2);
+		assert.match(help, /ctrl\+q close/, "help shows the user's cancel binding");
+		assert.doesNotMatch(help, /escape|ctrl\+c/, "help does not fall back to the default cancel keys");
+		assert.doesNotMatch(help, /\bpage\b/, "an unbound action is omitted rather than shown with no key");
+		assert.match(help, /(alt|option)\+k\/ctrl\+home top/, "multiple bindings are shown together");
+		assert.match(help, /up scroll/, "unchanged bindings still appear");
+		component.dispose();
+
+		const { component: defaults } = await mount();
+		assert.match(defaults.render(160).at(-2), /escape\/ctrl\+c close/, "default bindings render as before");
+		defaults.dispose();
+	}
+
+	// formatKeyText mirrors pi's display: join alternates with "/", show alt as option on macOS only.
+	assert.equal(formatKeyText(["ctrl+home", "home"], "linux"), "ctrl+home/home");
+	assert.equal(formatKeyText(["alt+k"], "linux"), "alt+k");
+	assert.equal(formatKeyText(["alt+k", "ctrl+alt+x"], "darwin"), "option+k/ctrl+option+x");
+	assert.equal(formatKeyText(["/"], "linux"), "/", "a slash key is not split as a separator");
+	assert.equal(formatKeyHint({ getKeys: () => [] }, theme, "tui.select.cancel", "close"), undefined, "no keys, no hint");
 
 	// Close actions honor the configured cancel binding (esc and ctrl+c).
 	for (const key of [ESC, CTRL_C]) {
