@@ -14,6 +14,8 @@
 - `applyImplementingSelection`, and the `MoaRunHost` and `InteractivePlanModeHost` methods of the same name, now resolve to whether the session model switched. Existing callers ignore the result.
 - The delegation directive now requires delegated children to report and be integrated before the implementer finishes, and prohibits implementers from starting or waiting for final verification. The pending-marker wording now explains automatic verification and the recorded outcome.
 - Verifier preflight now has a 90-second first-assistant-response deadline and automatically advances through eligible verifier candidates before offering a manual TUI picker. Every non-cancelled failed full run tries the remaining candidates before recovery; diagnostics distinguish startup failures from other full-run failures. Provider errors after an assistant message starts also advance the chain. The verifier row and subprocess use the same candidate thinking level.
+- Verified compatibility with pi 1.5.2: no pi export this extension imports was removed or changed, no package entry point moved, and typecheck and the full test suite pass against 1.5.2. Pi 1.5.1's stopping of custom `readFile` callbacks for grep context lines and its omission of an empty `tools` array in OpenAI-compatible requests do not apply here: this extension does not register or override grep operations, and request serialization is pi's own. Pi 1.5.2's Continue/Fork/Cancel choice for a session whose directory is gone is host behaviour; this extension does not call `switchSession()`.
+- Updated all four pi development dependencies from 1.5.0 to 1.5.2.
 
 ### Fixed
 
