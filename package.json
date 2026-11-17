@@ -40,7 +40,10 @@
   "scripts": {
     "check": "tsc --noEmit",
     "typecheck": "tsc --noEmit",
-    "test": "node -C compiled --experimental-transform-types --test 'test/*.test.mjs'"
+    "test": "node -C compiled --experimental-transform-types --test 'test/*.test.mjs'",
+    "port:ui": "pi-topping-opentui port",
+    "port:check": "pi-topping-opentui port --check",
+    "parity:ui": "pi-topping-opentui parity"
   },
   "peerDependencies": {
     "@earendil-works/pi-agent-core": "*",
@@ -55,10 +58,13 @@
     "@earendil-works/pi-coding-agent": "1.5.2",
     "@earendil-works/pi-tui": "1.5.2",
     "@types/node": "^24.0.0",
+    "@types/react": "^19.3.0",
+    "@underactive/pi-topping-opentui-tools": "^0.14.1",
     "typebox": "^1.3.3",
-    "typescript": "^5.8.0"
+    "typescript": "^5.9.3"
   },
   "dependencies": {
+    "@underactive/pi-topping-opentui": "^0.14.1",
     "@underactive/pi-topping-primitives": "0.13.0"
   }
 }
