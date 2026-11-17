@@ -17,6 +17,8 @@ import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Key, matchesKey, type Component, type TUI } from "@earendil-works/pi-tui";
 import { highlightActivity } from "@underactive/pi-topping-primitives/activity-tui";
 import type { CancelSession } from "../runtime/cancelRun.ts";
+import { canProbeSize, dialogFits, MOA_CANCEL_DIALOG_SIZE, readTerminalSize } from "./dialog-fit.ts";
+import { openCancelOverlayDialog } from "./moa-dialogs.ts";
 import { LOOP_THRESHOLD, usageBar } from "./agentStatus.ts";
 import {
 	BRAILLE_SPINNER_FRAMES,
@@ -31,6 +33,9 @@ const OVERLAY_MARGIN = 1;
 /** Show the cancel overlay for the session's live run. Resolves when closed. */
 export async function showCancelOverlay(ctx: ExtensionContext, session: CancelSession): Promise<void> {
 	if (ctx.mode !== "tui") return;
+	if (canProbeSize(ctx) && dialogFits(await readTerminalSize(ctx), MOA_CANCEL_DIALOG_SIZE)) {
+		return openCancelOverlayDialog(ctx, session);
+	}
 	await ctx.ui.custom<void>(
 		(tui, theme, _keybindings, done) => new CancelOverlayComponent(tui, theme, session, done),
 		{

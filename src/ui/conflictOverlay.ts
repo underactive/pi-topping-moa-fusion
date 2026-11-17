@@ -29,6 +29,8 @@ import {
 	type TUI,
 } from "@earendil-works/pi-tui";
 import { BLOCKED_ON_USER } from "./programStatus.ts";
+import { canProbeSize, dialogFits, MOA_CONFLICT_DIALOG_SIZE, readTerminalSize } from "./dialog-fit.ts";
+import { openConflictReviewDialog } from "./moa-dialogs.ts";
 import { autoReconciledAnswers, optionOutcome, recommendedOption } from "../decision/materiality.ts";
 import { CHAT_VALUE, chatOption, type Conflict, type ConflictAnswer, type ConflictOption } from "../moa/conflicts.ts";
 import {
@@ -64,6 +66,10 @@ export async function showConflictReview(
 	const autoReconciled = options.autoReconciled ?? [];
 	if (ctx.mode !== "tui" || conflicts.length === 0) {
 		return { cancelled: false, answers: autoReconciledAnswers(autoReconciled) };
+	}
+	if (canProbeSize(ctx) && dialogFits(await readTerminalSize(ctx), MOA_CONFLICT_DIALOG_SIZE)) {
+		const generated = await openConflictReviewDialog(ctx, conflicts, autoReconciled);
+		if (generated) return generated;
 	}
 	const result = await ctx.ui.custom<ConflictReviewResult>(
 		(tui, theme, _keybindings, done) => new ConflictReviewComponent(tui, theme, conflicts, autoReconciled, done),

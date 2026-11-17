@@ -2,6 +2,8 @@ import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import { Key, Markdown, matchesKey, stripTerminalSequences, truncateToWidth, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
 import { BLOCKED_ON_USER } from "./programStatus.ts";
+import { canProbeSize, dialogFits, MOA_PLAN_REVIEW_DIALOG_SIZE, readTerminalSize } from "./dialog-fit.ts";
+import { openPlanReviewDialog } from "./moa-dialogs.ts";
 import { shortModelName, type ModelRef } from "../shared/modelRefs.ts";
 import type { MfPlanInfo, PlanReviewDecision } from "../moa/planInfo.ts";
 import { ROUNDED_SINGLE_BOX, createFrame, ratioViewport, safeRenderWidth } from "./chrome.ts";
@@ -107,6 +109,10 @@ export async function showPlanReview(
 	allowChat = false,
 	labels?: PlanReviewLabels,
 ): Promise<PlanReviewDecision> {
+	if (ctx.mode === "tui" && moaInfo && canProbeSize(ctx) && dialogFits(await readTerminalSize(ctx), MOA_PLAN_REVIEW_DIALOG_SIZE)) {
+		const decision = await openPlanReviewDialog(ctx, planMarkdown, moaInfo, planName, allowChat);
+		if (decision) return decision;
+	}
 	const result = await ctx.ui.custom<PlanReviewDecision>(
 		(tui, theme, _keybindings, done) => new PlanReviewOverlay(tui, theme, planMarkdown, moaInfo, ctx.cwd, planName, allowChat, labels, done),
 		{

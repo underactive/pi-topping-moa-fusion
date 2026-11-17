@@ -49,6 +49,8 @@ import { TIERS, type Tier } from "../decision/tiers.ts";
 import { modelRefLabel, type ModelRef, type ThinkingLevel } from "../shared/modelRefs.ts";
 import { CONFIGURABLE_AGENTS, readAgentDefault, writeAgentDefault } from "../agents/defaults.ts";
 import { getAvailableModelRefs } from "./moaModelPicker.ts";
+import { canProbeSize, dialogFits, MOA_SETTINGS_DIALOG_SIZE, readTerminalSize } from "./dialog-fit.ts";
+import { openMoaSettingsDialog, toDialogModels, type SettingsDialogState } from "./moa-dialogs.ts";
 import { showRosterManager } from "./rosterEditor.ts";
 import { createMoaModelPicker, type TwoPaneModelThinking } from "./twoPaneModelThinking.ts";
 import { getModelCatalogue } from "@underactive/pi-topping-primitives/models";
@@ -463,6 +465,37 @@ export async function showMoaSetup(
 		? "MoA Fusion Settings — set up agents and rosters before planning"
 		: "MoA Fusion Settings — configure agents and rosters";
 
+	if (ctx.mode === "tui" && canProbeSize(ctx) && dialogFits(await readTerminalSize(ctx), MOA_SETTINGS_DIALOG_SIZE)) {
+		const state: SettingsDialogState = {
+			selections: draft.selections,
+			slotThinking: draft.slotThinking,
+			autoResolveConflicts: draft.autoResolveConflicts,
+			useSummaryName: draft.useSummaryName,
+			maxConcurrentAgents: draft.maxConcurrentAgents,
+			maxVerificationRepairs: draft.maxVerificationRepairs,
+			minimalFanoutHeader: draft.minimalFanoutHeader,
+			rosters: draft.rosters,
+			decision: draft.decision,
+		};
+		const result = await openMoaSettingsDialog(ctx, toDialogModels(ctx, available), state, title);
+		if (result) {
+			const finalDraft: SetupDraft = {
+				selections: result.selections,
+				slotThinking: result.slotThinking,
+				thinkingOverrides: {},
+				autoResolveConflicts: result.autoResolveConflicts,
+				useSummaryName: result.useSummaryName,
+				maxConcurrentAgents: result.maxConcurrentAgents,
+				maxVerificationRepairs: result.maxVerificationRepairs,
+				minimalFanoutHeader: result.minimalFanoutHeader,
+				rosters: result.rosters,
+				decision: result.decision,
+			};
+			return saveSetupDraft(ctx, finalDraft, seeded, currentThinking);
+		}
+		return false;
+	}
+
 	// The slot arrays are shared with the component and mutated in place; the
 	// scalar options travel back through the result's draft.
 	const absorbOptions = (next: SetupDraft): void => {
@@ -524,7 +557,16 @@ export async function showMoaSetup(
 		break;
 	}
 	const finalDraft = result.draft;
+	return saveSetupDraft(ctx, finalDraft, seeded, currentThinking);
+}
 
+/** Persist a completed settings draft (agent frontmatter + MoA config). */
+function saveSetupDraft(
+	ctx: ExtensionContext,
+	finalDraft: SetupDraft,
+	seeded: MoaConfig,
+	currentThinking: ThinkingLevel,
+): boolean {
 	const unwritable: string[] = [];
 	for (const [index, agent] of CONFIGURABLE_AGENTS.entries()) {
 		const ref = finalDraft.selections[index];

@@ -4,6 +4,8 @@ import { Key, Markdown, matchesKey, stripTerminalSequences, truncateToWidth, typ
 import { stripControlCharacters } from "../shared/controlChars.ts";
 import { transcriptBody, truncateFromStart } from "./agentTranscript.ts";
 import { ROUNDED_SINGLE_BOX, UI_TICK_MS, createFrame, ratioViewport, safeRenderWidth } from "./chrome.ts";
+import { canProbeSize, dialogFits, MOA_OBSERVE_DIALOG_SIZE, readTerminalSize } from "./dialog-fit.ts";
+import { openObserveOverlayDialog } from "./moa-dialogs.ts";
 
 export interface ObserveAgentData {
 	label: string;
@@ -40,6 +42,9 @@ export function formatAgentMarkdown(agent: ObserveAgentData): string {
 
 export async function showObserveOverlay(ctx: ExtensionContext, session: ObserveSession): Promise<void> {
 	if (ctx.mode !== "tui") return;
+	if (canProbeSize(ctx) && dialogFits(await readTerminalSize(ctx), MOA_OBSERVE_DIALOG_SIZE)) {
+		return openObserveOverlayDialog(ctx, session);
+	}
 	await ctx.ui.custom<void>(
 		(tui, theme, _keybindings, done) => new ObserveOverlayComponent(tui, theme, session, done),
 		{

@@ -70,8 +70,9 @@ for (const [name, run] of [
 	["prompt editor (inline)", (ctx) => showPromptEditor(ctx, "Edit", "text")],
 ]) {
 	const calls = await captureOptions(run);
-	assert.equal(calls.length, 1, `${name} opens exactly one custom component`);
-	assert.deepEqual({ ...calls[0].blocked }, EXPECTED, `${name} reports the user as blocked`);
+	// The terminal-size probe may precede the overlay; the last call opens the overlay.
+	assert.ok(calls.length >= 1, `${name} opens at least one custom component`);
+	assert.deepEqual({ ...calls[calls.length - 1].blocked }, EXPECTED, `${name} reports the user as blocked`);
 }
 
 // 4. Coverage guard. Every src/ui file that opens a custom component must opt in
@@ -82,6 +83,7 @@ const NOT_BLOCKING = new Map([
 	["workingOverlay.ts", "progress view; the work continues without the user"],
 	["observeOverlay.ts", "read-only viewer opened by hotkey during a run"],
 	["cancelOverlay.ts", "cancel affordance shown during a run, not a pending decision"],
+	["dialog-fit.ts", "terminal-size probe; not an overlay"],
 ]);
 const uiDir = fileURLToPath(new URL("../src/ui/", import.meta.url));
 const callSite = /\bui\.custom\s*[<(]/;

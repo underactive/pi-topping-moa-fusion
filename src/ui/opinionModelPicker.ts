@@ -1,6 +1,8 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Key, matchesKey, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
 import { BLOCKED_ON_USER } from "./programStatus.ts";
+import { canProbeSize, dialogFits, MOA_SLOTS_OPINION_DIALOG_SIZE, readTerminalSize } from "./dialog-fit.ts";
+import { openOpinionSlotsDialog, toDialogModels } from "./moa-dialogs.ts";
 import { loadMoaConfig, type MoaConfig } from "../config/settings.ts";
 import { modelRefLabel, type ModelRef, type ThinkingLevel } from "../shared/modelRefs.ts";
 import {
@@ -229,6 +231,14 @@ export async function showOpinionModelPicker(
 	const defaults = Array.from({ length: MAX_OPINION_MODELS }, (_, index) =>
 		saved.opinionModels[index] ?? fallback,
 	);
+
+	if (ctx.mode === "tui" && canProbeSize(ctx) && dialogFits(await readTerminalSize(ctx), MOA_SLOTS_OPINION_DIALOG_SIZE)) {
+		const slotDefaults = defaults.map((ref) => ({ ref: ref ?? undefined, thinking: undefined }));
+		const generated = await openOpinionSlotsDialog(ctx, toDialogModels(ctx, available), slotDefaults);
+		if (generated) {
+			return { models: generated.models, thinking: generated.thinking, thinkingSelections: generated.thinkingSelections };
+		}
+	}
 
 	return await ctx.ui.custom<OpinionPickerResult | undefined>(
 		(tui, theme, _keybindings, done) =>

@@ -4,6 +4,8 @@ import { join } from "node:path";
 
 import { ExtensionEditorComponent, getAgentDir, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { BLOCKED_ON_USER } from "./programStatus.ts";
+import { canProbeSize, dialogFits, MOA_PROMPT_DIALOG_SIZE, readTerminalSize } from "./dialog-fit.ts";
+import { openPromptEditorDialog } from "./moa-dialogs.ts";
 import { CombinedAutocompleteProvider, Container, Editor, Text, type Focusable, type TUI } from "@earendil-works/pi-tui";
 
 type KeybindingsManager = ConstructorParameters<typeof ExtensionEditorComponent>[1];
@@ -80,8 +82,11 @@ export class PromptEditorComponent extends Container implements Focusable {
 	dispose(): void {}
 }
 
-export function showPromptEditor(ctx: ExtensionContext, title: string, prefill?: string): Promise<string | undefined> {
+export async function showPromptEditor(ctx: ExtensionContext, title: string, prefill?: string): Promise<string | undefined> {
 	if (ctx.mode !== "tui") return ctx.ui.editor(title, prefill);
+	if (canProbeSize(ctx) && dialogFits(await readTerminalSize(ctx), MOA_PROMPT_DIALOG_SIZE)) {
+		return openPromptEditorDialog(ctx, title, prefill);
+	}
 	return ctx.ui.custom<string | undefined>((tui, _theme, keybindings, done) => (
 		new PromptEditorComponent(tui, keybindings, title, prefill, done, ctx.cwd)
 	), { blocked: BLOCKED_ON_USER });

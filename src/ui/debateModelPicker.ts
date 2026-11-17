@@ -1,6 +1,8 @@
 import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
 import { Key, matchesKey, visibleWidth, type Component, type TUI } from "@earendil-works/pi-tui";
 import { BLOCKED_ON_USER } from "./programStatus.ts";
+import { canProbeSize, dialogFits, MOA_SLOTS_DEBATE_DIALOG_SIZE, readTerminalSize } from "./dialog-fit.ts";
+import { openDebateSlotsDialog, toDialogModels } from "./moa-dialogs.ts";
 import { loadMoaConfig, type MoaConfig } from "../config/settings.ts";
 import { modelRefLabel, type ModelRef, type ThinkingLevel } from "../shared/modelRefs.ts";
 import {
@@ -256,6 +258,19 @@ export async function showDebateModelPicker(
 	const defaults = Array.from({ length: MAX_DEBATE_MODELS }, (_, index) =>
 		saved.debateModels[index] ?? fallback,
 	);
+
+	if (ctx.mode === "tui" && canProbeSize(ctx) && dialogFits(await readTerminalSize(ctx), MOA_SLOTS_DEBATE_DIALOG_SIZE)) {
+		const slotDefaults = defaults.map((ref) => ({ ref: ref ?? undefined, thinking: undefined }));
+		const generated = await openDebateSlotsDialog(ctx, toDialogModels(ctx, available), slotDefaults, saved.debateRounds);
+		if (generated) {
+			return {
+				models: generated.models,
+				thinking: generated.thinking,
+				thinkingSelections: generated.thinkingSelections,
+				rounds: generated.rounds ?? saved.debateRounds,
+			};
+		}
+	}
 
 	return await ctx.ui.custom<DebatePickerResult | undefined>(
 		(tui, theme, _keybindings, done) =>

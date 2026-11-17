@@ -2,6 +2,8 @@ import type { ExtensionContext, KeybindingsManager, Theme } from "@earendil-work
 import { getMarkdownTheme } from "@earendil-works/pi-coding-agent";
 import { Key, Markdown, matchesKey, stripTerminalSequences, type Component, type TUI } from "@earendil-works/pi-tui";
 import { BLOCKED_ON_USER } from "./programStatus.ts";
+import { canProbeSize, dialogFits, MOA_FINDINGS_DIALOG_SIZE, readTerminalSize } from "./dialog-fit.ts";
+import { openFindingsViewerDialog } from "./moa-dialogs.ts";
 import { stripControlCharacters } from "../shared/controlChars.ts";
 import { ROUNDED_SINGLE_BOX, createFrame, ratioViewport, safeRenderWidth } from "./chrome.ts";
 import { formatKeyHint } from "./keyHints.ts";
@@ -20,6 +22,9 @@ const CHROME_LINES = 6;
  */
 export async function showVerificationFindings(ctx: ExtensionContext, findingsMarkdown: string): Promise<void> {
 	if (ctx.mode !== "tui") return;
+	if (canProbeSize(ctx) && dialogFits(await readTerminalSize(ctx), MOA_FINDINGS_DIALOG_SIZE)) {
+		return openFindingsViewerDialog(ctx, findingsMarkdown);
+	}
 	await ctx.ui.custom<void>(
 		(tui, theme, keybindings, done) => new VerificationFindingsOverlay(tui, theme, keybindings, findingsMarkdown, done),
 		{

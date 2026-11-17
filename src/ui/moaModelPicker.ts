@@ -64,6 +64,8 @@ import {
 import { defaultThinkingForModel, thinkingOptionsForModel } from "../config/settings.ts";
 import { rosterSummary, type PlanRoster, type RosterSlot } from "../config/rosters.ts";
 import { suggestionNote, type RosterSuggestion } from "../decision/preflight.ts";
+import { canProbeSize, dialogFits, MOA_MODEL_PICKER_DIALOG_SIZE, MOA_PREFLIGHT_DIALOG_SIZE, readTerminalSize } from "./dialog-fit.ts";
+import { openModelThinkingPickerDialog, openMoaPreflightDialog, toDialogModels } from "./moa-dialogs.ts";
 
 const HINT_BASE = "type filters models • ↑↓ navigate pane • tab panes/buttons • ←→ switch/select • enter select";
 
@@ -771,6 +773,18 @@ export async function showMoaModelPicker(
 		return { mode: "single" };
 	}
 
+	if (ctx.mode === "tui" && canProbeSize(ctx) && dialogFits(await readTerminalSize(ctx), MOA_PREFLIGHT_DIALOG_SIZE)) {
+		const saved = loadMoaConfig();
+		const generated = await openMoaPreflightDialog(
+			ctx,
+			toDialogModels(ctx, available),
+			saved.rosters,
+			options.suggestion ? suggestionNote(options.suggestion) : undefined,
+			options.suggestion?.roster?.name,
+		);
+		if (generated) return generated;
+	}
+
 	const saved = loadMoaConfig();
 	const defaultMode = moaSettingsExist() ? saved.mode : "moa";
 	const currentModelRef: ModelRef | undefined = ctx.model ? { provider: ctx.model.provider, id: ctx.model.id } : undefined;
@@ -911,6 +925,10 @@ export async function showModelThinkingPicker(
 
 	const available = getAvailableModelRefs(ctx);
 	if (available.length === 0) return undefined;
+
+	if (ctx.mode === "tui" && canProbeSize(ctx) && dialogFits(await readTerminalSize(ctx), MOA_MODEL_PICKER_DIALOG_SIZE)) {
+		return openModelThinkingPickerDialog(ctx, toDialogModels(ctx, available), title, defaultRef, defaultThinking);
+	}
 
 	const saved = loadMoaConfig();
 
