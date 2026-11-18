@@ -94,9 +94,11 @@ function fakeContext(root, options = {}) {
 				return options.confirm ?? true;
 			},
 			editor: async () => undefined,
+			// The verifier picker is a generated dialog mounted through ui.custom; stand in
+			// for it by resolving the outcome its component would have handed pi.
 			custom: async () => {
 				customCalls++;
-				return options.customResult ?? { ref: PICKED_VERIFIER, thinking: "high" };
+				return { ok: true, value: options.customResult ?? { ref: PICKED_VERIFIER, thinking: "high" } };
 			},
 			theme: { fg: (_color, text) => text, bg: (_color, text) => text },
 		},

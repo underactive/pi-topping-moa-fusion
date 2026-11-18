@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// src/index.ts transitively loads overlay modules that use TypeScript parameter
-// properties, so execute this assertion script under Node's TS transform.
+// src/index.ts transitively loads the generated dialogs, which import pi's
+// extension API, so execute this assertion script under Node's TS transform.
 if (!process.execArgv.includes("--experimental-transform-types")) {
 	try {
 		execFileSync(process.execPath, ["--experimental-transform-types", fileURLToPath(import.meta.url)], {
@@ -28,8 +28,9 @@ try {
 
 	const { default: mfPlanExtension } = await import("../src/index.ts");
 	const { initTheme } = await import("@earendil-works/pi-coding-agent");
+	const { stripTerminalSequences } = await import("@earendil-works/pi-tui");
 	const { moaSettingsPath } = await import("../src/config/settings.ts");
-	const { PromptEditorComponent } = await import("../src/ui/promptEditor.ts");
+	const { PI_THEME } = await import("./helpers/opentui-dialog.mjs");
 	initTheme();
 
 	const commands = new Map();
@@ -70,17 +71,21 @@ try {
 			setStatus: () => {},
 			theme: { fg: (_color, text) => text },
 			onTerminalInput: () => () => {},
-			// Cancelling the overlay is the case under test.
+			// Every dialog is a generated one mounted through ui.custom; tell them apart by
+			// what they draw. Cancelling (resolving with no value) is the case under test.
 			custom: async (factory) => {
 				const component = factory(
-					{ requestRender: () => {}, stop: () => {}, start: () => {} },
-					{ fg: (_color, text) => text },
+					{ requestRender: () => {}, stop: () => {}, start: () => {}, terminal: { rows: 40, columns: 120 } },
+					PI_THEME,
 					undefined,
 					() => {},
 				);
-				if (component instanceof PromptEditorComponent) editorShown++;
-				else setupShown++;
-				return undefined;
+				const frame = component.render(120).map((line) => stripTerminalSequences(line)).join("\n");
+				if (/MOA FUSION SETTINGS/.test(frame)) setupShown++;
+				else if (/PLAN MODE — DESCRIBE WHAT YOU WANT TO PLAN/.test(frame)) editorShown++;
+				else throw new Error(`unexpected dialog:\n${frame}`);
+				component.dispose();
+				return { ok: true, value: undefined };
 			},
 			editor: () => { throw new Error("TUI prompt editor must use ui.custom"); },
 		},
@@ -88,11 +93,11 @@ try {
 
 	// ── unconfigured: setup replaces the plan prompt, and cancelling aborts ──
 	await mfPlan.handler("", ctx);
-	assert.equal(setupShown, 1, "first /mf-plan must open the setup overlay");
+	assert.equal(setupShown, 1, "first /mf-plan must open the setup dialog");
 	assert.equal(editorShown, 0, "the plan prompt must not open before setup is saved");
 	assert.deepEqual(activeTools, initialTools, "a cancelled setup must not leave plan-mode tools active");
 
-	// ── configured: straight to the plan prompt, no setup overlay ───────────
+	// ── configured: straight to the plan prompt, no setup dialog ────────────
 	mkdirSync(path.dirname(moaSettingsPath()), { recursive: true });
 	writeFileSync(moaSettingsPath(), JSON.stringify({ mode: "moa", agentDefaultsConfigured: true }), "utf8");
 

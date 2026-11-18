@@ -5,8 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// ViewportMenu and the picker components use TypeScript parameter properties —
-// run under the TS transform.
+// The generated dialogs import pi's extension API, so run under the TS transform.
 if (!process.execArgv.includes("--experimental-transform-types")) {
 	try {
 		execFileSync(process.execPath, ["--experimental-transform-types", fileURLToPath(import.meta.url)], {
@@ -18,280 +17,167 @@ if (!process.execArgv.includes("--experimental-transform-types")) {
 	process.exit(0);
 }
 
-const ENTER = "\r";
-const ESCAPE = "\x1b";
-const TAB = "\t";
-const DOWN = "\x1b[B";
-const RIGHT = "\x1b[C";
-const BACKSPACE = "\x7f";
-const strip = (text) => text.replace(/\x1b\[[0-9;]*m/g, "");
-
 const tempRoot = mkdtempSync(path.join(tmpdir(), "roster-editor-test-"));
 const agentDir = path.join(tempRoot, "agent");
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-const previousStdoutRows = process.stdout.rows;
 
 try {
-	process.stdout.rows = 40;
 	process.env.PI_CODING_AGENT_DIR = agentDir;
 	mkdirSync(agentDir, { recursive: true });
 	const settingsPath = path.join(agentDir, "mf-plan", "settings.json");
 
-	const { showRosterManager } = await import("../src/ui/rosterEditor.ts");
-	const { initTheme } = await import("@earendil-works/pi-coding-agent");
+	const { openRosterManagerDialog } = await import("../src/ui/moa-dialogs.ts");
+	const { dialogHarness, KEYS } = await import("./helpers/opentui-dialog.mjs");
 
-	// The embedded SelectList reads pi's global theme; no watcher in tests.
-	initTheme(undefined, false);
-
-	const theme = { fg: (_color, text) => text, bg: (_color, text) => text, bold: (text) => text };
-	const tui = { requestRender() {} };
+	const levels = ["off", "low", "medium", "high"];
 	const models = [
-		{ provider: "test", id: "opus", reasoning: true },
-		{ provider: "test", id: "haiku", reasoning: true },
+		{ ref: { provider: "test", id: "opus" }, levels },
+		{ ref: { provider: "test", id: "haiku" }, levels },
 	];
-
-	class Harness {
-		component;
-		names = [];
-		confirms = [];
-		notifications = [];
-		ctx;
-
-		constructor() {
-			this.ctx = {
-				hasUI: true,
-				mode: "tui",
-				modelRegistry: { getAvailable: () => models },
-				ui: {
-					custom: (factory) => new Promise((resolve) => {
-						this.component = factory(tui, theme, {}, resolve);
-					}),
-					input: async () => this.names.shift(),
-					confirm: async () => this.confirms.shift() ?? false,
-					notify: (message) => { this.notifications.push(message); },
-				},
-			};
-		}
-
-		send(...keys) {
-			for (const key of keys) {
-				// Plain text arrives one character per key event; escape sequences stay whole.
-				if (key.length > 1 && !key.startsWith("\x1b")) {
-					for (const ch of key) this.component.handleInput(ch);
-				} else {
-					this.component.handleInput(key);
-				}
-			}
-		}
-
-		render() {
-			return (this.component?.render(80) ?? []).map(strip).join("\n");
-		}
-
-		async settle(ticks = 8) {
-			for (let i = 0; i < ticks; i++) await new Promise((resolve) => setImmediate(resolve));
-		}
-	}
-
-	const slotRow = (label) => {
-		const lines = harness.render().split("\n");
-		const line = lines.find((l) => l.includes(label));
-		assert.ok(line, `no rendered row containing ${JSON.stringify(label)}`);
-		return line;
+	// The host's level for a model none was picked for: medium, as the session runs at.
+	const defaultLevelFor = (_ref, offered) => (offered.includes("medium") ? "medium" : offered[0]);
+	const open = async (rosters, onChange) => {
+		const h = dialogHarness();
+		const pending = openRosterManagerDialog(h.ctx, models, rosters, onChange, defaultLevelFor);
+		await h.mounted();
+		return { h, pending };
 	};
-	let harness;
 
-	// ---------------------------------------------------------------------
-	// Journey 1: create a roster, assign two proposers and all three roles,
-	// save — the list shows the complete roster and publishes the change.
-	// ---------------------------------------------------------------------
-	harness = new Harness();
-	harness.names.push("Core5");
-	const published = [];
-	const result = showRosterManager(harness.ctx, [], {
-		currentThinking: "medium",
-		onChange: (rosters) => published.push(structuredClone(rosters)),
-	});
+	// Journey 1: create a roster, assign two proposers and all three roles, save —
+	// the list shows the complete roster and publishes the change.
+	{
+		const published = [];
+		const { h, pending } = await open([], (rosters) => published.push(structuredClone(rosters)));
+		assert.match(h.text(), /MOA FUSION: AGENT ROSTERS/);
+		assert.match(h.text(), /Create roster/);
+		h.send(KEYS.enter); // Create roster → the name prompt
+		assert.match(h.text(), /ROSTER NAME/);
+		h.send("Core5", KEYS.enter);
+		assert.match(h.text(), /AGENT ROSTER: CORE5/);
+		for (const label of ["Proposer 1", "Proposer 2", "Proposer 3", "Proposer 4", "Proposer 5", "Synthesizer", "Implementer", "Verifier", "Save roster", "Rename", "Cancel"]) {
+			assert.match(h.text(), new RegExp(label), `${label} must render in the slot editor`);
+		}
+		assert.doesNotMatch(h.text(), /Delete/, "a new roster has nothing to delete");
+		assert.match(h.row("Proposer 1"), /\(none\)/);
 
-	assert.match(harness.render(), /Create roster/);
-	harness.send(ENTER); // Create roster
-	await harness.settle();
-	assert.match(harness.render(), /Agent roster: Core5/);
-	for (const label of ["Proposer 1", "Proposer 2", "Proposer 3", "Proposer 4", "Proposer 5", "Synthesizer", "Implementer", "Verifier", "Save roster", "Rename", "Cancel"]) {
-		assert.match(harness.render(), new RegExp(label), `${label} must render in the slot editor`);
+		// Proposer 1 → opus (filtered), at the host's default level.
+		h.send(KEYS.enter);
+		assert.match(h.text(), /PROPOSER 1 — CHOOSE A MODEL AND THINKING LEVEL/);
+		h.send("op", KEYS.enter);
+		assert.match(h.row("Proposer 1"), /test\/opus \(thinking: medium\)/);
+
+		// Proposer 2 → haiku with thinking high.
+		h.send(KEYS.down, KEYS.enter, "ha", KEYS.tab, KEYS.down, KEYS.enter);
+		assert.match(h.row("Proposer 2"), /test\/haiku \(thinking: high\)/);
+
+		// Roles: synthesizer, implementer, verifier take the picker's first model.
+		h.send(KEYS.down, KEYS.down, KEYS.down, KEYS.down, KEYS.enter, KEYS.enter); // Synthesizer
+		h.send(KEYS.down, KEYS.enter, KEYS.enter); // Implementer
+		h.send(KEYS.down, KEYS.enter, KEYS.enter); // Verifier
+		assert.match(h.row("Synthesizer"), /test\/opus \(thinking: medium\)/);
+		assert.match(h.row("Verifier"), /test\/opus \(thinking: medium\)/);
+
+		// Save: back at the list, the roster appears with its role count and summary.
+		h.send(KEYS.tab, KEYS.enter);
+		assert.match(h.text(), /Core5/);
+		assert.match(h.row("Core5"), /5 roles assigned/);
+		assert.match(h.text(), /P: opus, haiku · S: opus · I: opus · V: opus/);
+
+		// Back leaves the manager with the saved roster.
+		h.send(KEYS.escape);
+		const expected = [{
+			name: "Core5",
+			proposers: [
+				{ ref: { provider: "test", id: "opus" }, thinking: "medium" },
+				{ ref: { provider: "test", id: "haiku" }, thinking: "high" },
+			],
+			synthesizer: { ref: { provider: "test", id: "opus" }, thinking: "medium" },
+			implementer: { ref: { provider: "test", id: "opus" }, thinking: "medium" },
+			verifier: { ref: { provider: "test", id: "opus" }, thinking: "medium" },
+		}];
+		assert.deepEqual(await pending, expected);
+		assert.deepEqual(published, [expected], "Save roster must publish the completed roster immediately");
+		assert.equal(existsSync(settingsPath), false, "persistence remains the caller's responsibility");
 	}
-	assert.match(harness.render(), /\(none\)/);
 
-	// Proposer 1 → pick opus (default highlight after filtering).
-	harness.send(ENTER); // open Proposer 1 picker
-	await harness.settle();
-	assert.match(harness.render(), /Proposer 1 — choose a model and thinking level/);
-	harness.send("op", ENTER);
-	await harness.settle();
-	assert.match(slotRow("Proposer 1"), /test\/opus \(thinking: medium\)/);
+	// Journey 2: saving an incomplete roster is refused with a readiness notice; cancelling discards the draft.
+	{
+		const { h, pending } = await open([]);
+		h.send(KEYS.enter, "Draft1", KEYS.enter); // Create roster, name it
+		h.send(KEYS.enter, KEYS.enter); // Proposer 1: the first model
+		h.send(KEYS.tab, KEYS.enter); // try to save with one proposer and no roles
+		assert.match(h.text(), /A roster needs 1 more proposer, a synthesizer, an implementer and a verifier\./);
+		assert.match(h.text(), /AGENT ROSTER: DRAFT1/, "a refused save must stay in the editor");
+		h.send(KEYS.escape); // cancel → draft discarded
+		assert.match(h.text(), /Create roster/);
+		h.send(KEYS.escape); // Back
+		assert.deepEqual(await pending, []);
+	}
 
-	// Proposer 2 → pick haiku with thinking high.
-	harness.send(DOWN, ENTER); // move to Proposer 2, open picker
-	await harness.settle();
-	harness.send("ha", TAB, DOWN, ENTER); // filter haiku, thinking medium → high, confirm
-	await harness.settle();
-	assert.match(slotRow("Proposer 2"), /test\/haiku \(thinking: high\)/);
-
-	// Roles: synthesizer, implementer, verifier (default picks).
-	harness.send(DOWN, DOWN, DOWN, DOWN, ENTER); // cursor Proposer 2 → Synthesizer, open
-	await harness.settle();
-	harness.send(ENTER); // confirm default (haiku, medium)
-	await harness.settle();
-	harness.send(DOWN, ENTER); // Implementer
-	await harness.settle();
-	harness.send(ENTER);
-	await harness.settle();
-	harness.send(DOWN, ENTER); // Verifier
-	await harness.settle();
-	harness.send(ENTER);
-	await harness.settle();
-
-	// Save.
-	harness.send(TAB, ENTER); // buttons pane, Save roster is primary
-	await harness.settle();
-
-	// Back at the staged list: the roster appears with its role count and summary.
-	assert.match(harness.render(), /Core5/);
-	assert.match(harness.render(), /5 roles assigned/);
-	assert.match(harness.render(), /P: opus, haiku · S: haiku · I: haiku · V: haiku/);
-
-	// Back leaves the manager with the staged roster.
-	harness.send(ESCAPE);
-	assert.deepEqual(await result, [{
-		name: "Core5",
-		proposers: [
-			{ ref: { provider: "test", id: "opus" }, thinking: "medium" },
-			{ ref: { provider: "test", id: "haiku" }, thinking: "high" },
-		],
-		synthesizer: { ref: { provider: "test", id: "haiku" }, thinking: "medium" },
-		implementer: { ref: { provider: "test", id: "haiku" }, thinking: "medium" },
-		verifier: { ref: { provider: "test", id: "haiku" }, thinking: "medium" },
-	}]);
-	assert.deepEqual(published, [[{
-		name: "Core5",
-		proposers: [
-			{ ref: { provider: "test", id: "opus" }, thinking: "medium" },
-			{ ref: { provider: "test", id: "haiku" }, thinking: "high" },
-		],
-		synthesizer: { ref: { provider: "test", id: "haiku" }, thinking: "medium" },
-		implementer: { ref: { provider: "test", id: "haiku" }, thinking: "medium" },
-		verifier: { ref: { provider: "test", id: "haiku" }, thinking: "medium" },
-	}]], "Save roster must publish the completed roster immediately");
-	assert.equal(existsSync(settingsPath), false, "persistence remains the caller's responsibility");
-
-	// ---------------------------------------------------------------------
-	// Journey 2: saving an incomplete roster is refused with a readiness
-	// notify; cancelling discards the draft entirely.
-	// ---------------------------------------------------------------------
-	harness = new Harness();
-	harness.names.push("Draft1");
-	const refused = showRosterManager(harness.ctx, [], { currentThinking: "medium" });
-	harness.send(ENTER); // Create roster
-	await harness.settle();
-	harness.send(ENTER); // open Proposer 1
-	await harness.settle();
-	harness.send(ENTER); // confirm default model
-	await harness.settle();
-	harness.send(TAB, ENTER); // try to save with one proposer and no roles
-	await harness.settle();
-	assert.match(
-		harness.notifications.at(-1) ?? "",
-		/A roster needs 1 more proposer, a synthesizer, an implementer and a verifier\./,
-	);
-	assert.match(harness.render(), /Agent roster: Draft1/, "a refused save must stay in the editor");
-	harness.send(ESCAPE); // cancel → draft discarded
-	await harness.settle();
-	harness.send(ESCAPE); // Back from the list
-	assert.deepEqual(await refused, []);
-
-	// ---------------------------------------------------------------------
 	// Journey 3: Backspace clears a slot in the editor.
-	// ---------------------------------------------------------------------
-	harness = new Harness();
-	harness.names.push("Bksp1");
-	const cleared = showRosterManager(harness.ctx, [], { currentThinking: "medium" });
-	harness.send(ENTER); // Create roster
-	await harness.settle();
-	harness.send(ENTER); // open Proposer 1
-	await harness.settle();
-	harness.send(ENTER); // confirm the default highlight (haiku)
-	await harness.settle();
-	assert.match(slotRow("Proposer 1"), /test\/haiku/);
-	harness.send(BACKSPACE); // clear the focused slot
-	assert.match(slotRow("Proposer 1"), /\(none\)/, "backspace must clear the selected slot");
-	harness.send(ESCAPE);
-	await harness.settle();
-	harness.send(ESCAPE);
-	assert.deepEqual(await cleared, []);
+	{
+		const { h, pending } = await open([]);
+		h.send(KEYS.enter, "Bksp1", KEYS.enter);
+		h.send(KEYS.enter, KEYS.enter);
+		assert.match(h.row("Proposer 1"), /test\/opus/);
+		h.send(KEYS.backspace);
+		assert.match(h.row("Proposer 1"), /\(none\)/, "backspace must clear the selected slot");
+		h.send(KEYS.escape, KEYS.escape);
+		assert.deepEqual(await pending, []);
+	}
 
-	// ---------------------------------------------------------------------
 	// Journey 4: rename is staged through the name prompt.
-	// ---------------------------------------------------------------------
-	harness = new Harness();
-	harness.names.push("New1");
-	const renamed = showRosterManager(harness.ctx, [], { currentThinking: "medium" });
-	harness.send(ENTER); // Create roster
-	await harness.settle();
-	harness.send(TAB, RIGHT, ENTER); // buttons pane → Rename
-	await harness.settle();
-	assert.match(harness.render(), /Agent roster: New1/, "the editor title must show the renamed draft");
-	harness.send(ESCAPE);
-	await harness.settle();
-	harness.send(ESCAPE);
-	assert.deepEqual(await renamed, []);
+	{
+		const { h, pending } = await open([]);
+		h.send(KEYS.enter, "New1", KEYS.enter);
+		h.send(KEYS.tab, KEYS.right, KEYS.enter); // buttons → Rename
+		assert.match(h.text(), /ROSTER NAME/);
+		h.send(KEYS.backspace, "2", KEYS.enter); // New1 → New2
+		assert.match(h.text(), /AGENT ROSTER: NEW2/, "the editor title shows the renamed draft");
+		h.send(KEYS.escape, KEYS.escape);
+		assert.deepEqual(await pending, []);
+	}
 
-	// ---------------------------------------------------------------------
-	// Journey 5: editing an existing roster; deletion is staged behind a
-	// confirm, and a declined confirm returns to the editor.
-	// ---------------------------------------------------------------------
-	harness = new Harness();
-	harness.confirms.push(false, true);
-	const existing = [{
-		name: "Core5",
-		proposers: [
-			{ ref: { provider: "test", id: "opus" }, thinking: "medium" },
-			{ ref: { provider: "test", id: "haiku" }, thinking: "low" },
-		],
-		synthesizer: { ref: { provider: "test", id: "opus" }, thinking: "high" },
-		implementer: { ref: { provider: "test", id: "haiku" }, thinking: "medium" },
-		verifier: { ref: { provider: "test", id: "opus" }, thinking: "off" },
-	}];
-	const deletedPublished = [];
-	const deleted = showRosterManager(harness.ctx, existing, {
-		currentThinking: "medium",
-		onChange: (rosters) => deletedPublished.push(structuredClone(rosters)),
-	});
+	// Journey 5: editing an existing roster; deletion is staged behind a confirm,
+	// and a declined confirm returns to the editor.
+	{
+		const existing = [{
+			name: "Core5",
+			proposers: [
+				{ ref: { provider: "test", id: "opus" }, thinking: "medium" },
+				{ ref: { provider: "test", id: "haiku" }, thinking: "low" },
+			],
+			synthesizer: { ref: { provider: "test", id: "opus" }, thinking: "high" },
+			implementer: { ref: { provider: "test", id: "haiku" }, thinking: "medium" },
+			verifier: { ref: { provider: "test", id: "opus" }, thinking: "off" },
+		}];
+		const published = [];
+		const { h, pending } = await open(existing, (rosters) => published.push(structuredClone(rosters)));
+		assert.match(h.row("Core5"), /5 roles assigned/);
+		h.send(KEYS.enter); // edit Core5
+		// The editor restores the saved assignments, including per-slot thinking, and shows every slot.
+		assert.match(h.row("Proposer 1"), /test\/opus \(thinking: medium\)/);
+		assert.match(h.row("Proposer 2"), /test\/haiku \(thinking: low\)/);
+		assert.match(h.row("Proposer 3"), /\(none\)/, "a saved roster's empty proposer slots are editable");
+		assert.match(h.row("Synthesizer"), /thinking: high/);
+		assert.match(h.row("Verifier"), /thinking: off/);
+		assert.match(h.text(), /Delete/, "existing rosters can be deleted");
 
-	assert.match(harness.render(), /Core5/);
-	assert.match(harness.render(), /5 roles assigned/);
-	harness.send(ENTER); // edit Core5
-	await harness.settle();
-	// The editor restores the saved assignments, including per-slot thinking.
-	assert.match(slotRow("Proposer 1"), /test\/opus \(thinking: medium\)/);
-	assert.match(slotRow("Proposer 2"), /test\/haiku \(thinking: low\)/);
-	assert.match(slotRow("Synthesizer"), /thinking: high/);
-	assert.match(slotRow("Verifier"), /thinking: off/);
-	assert.match(harness.render(), /Delete/, "existing rosters can be deleted");
-
-	harness.send(TAB, RIGHT, RIGHT, ENTER); // buttons → Delete
-	await harness.settle();
-	assert.match(harness.render(), /Agent roster: Core5/, "a declined delete returns to the editor");
-	harness.send(TAB, RIGHT, RIGHT, ENTER); // Delete again
-	await harness.settle();
-	assert.match(harness.render(), /Create roster/, "a confirmed delete returns to the staged list");
-	harness.send(ESCAPE); // Back
-	assert.deepEqual(await deleted, []);
-	assert.deepEqual(deletedPublished, [[]], "confirmed deletion must publish immediately");
-	assert.equal(existsSync(settingsPath), false);
+		h.send(KEYS.tab, KEYS.right, KEYS.right, KEYS.enter); // buttons → Delete
+		assert.match(h.text(), /DELETE AGENT ROSTER\?/);
+		h.send("n");
+		assert.match(h.text(), /AGENT ROSTER: CORE5/, "a declined delete returns to the editor");
+		h.send(KEYS.tab, KEYS.right, KEYS.right, KEYS.enter, "y");
+		assert.match(h.text(), /Create roster/, "a confirmed delete returns to the list");
+		assert.doesNotMatch(h.text(), /Core5/);
+		h.send(KEYS.escape);
+		assert.deepEqual(await pending, []);
+		assert.deepEqual(published, [[]], "confirmed deletion must publish immediately");
+		assert.equal(existsSync(settingsPath), false);
+	}
 
 	console.log("Roster editor tests passed.");
 } finally {
-	process.stdout.rows = previousStdoutRows;
 	if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 	else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
 	rmSync(tempRoot, { recursive: true, force: true });

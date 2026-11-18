@@ -248,6 +248,7 @@ async function runInteractive(ctx: ExtensionContext, host: SpecHost, initialRequ
 		if (ctx.mode === "tui") {
 			decision = await showPlanReview(ctx, artifact, undefined, undefined, revisions < MAX_SPEC_REVISIONS, {
 				title: "Planning Brief",
+				header: "The drafted brief. Approving saves it; revising sends your feedback back to the drafter.",
 				approveHint: "approve & save",
 				keepHint: "close",
 				chatHint: "revise",

@@ -5,9 +5,11 @@
     "ui.tsx",
     "dialogs.tsx",
     "topping/pi.ts",
+    "topping/layout.tsx",
     "moa/chrome.tsx",
     "moa/conflict.tsx",
     "moa/data.ts",
+    "moa/keys.ts",
     "moa/markdown.tsx",
     "moa/menu.tsx",
     "moa/model-picker.tsx",
@@ -40,6 +42,20 @@
     "moa-plan-review",
     "moa-findings",
     "moa-table",
-    "moa-prompt"
+    "moa-prompt",
+    "moa-preflight-compact",
+    "moa-preflight-mid",
+    "moa-preflight-warning",
+    "moa-model-picker-compact",
+    "moa-settings-compact",
+    "moa-roster-compact",
+    "moa-slots-debate-compact",
+    "moa-cancel-compact",
+    "moa-observe-compact",
+    "moa-extension-select-compact",
+    "moa-conflict-compact",
+    "moa-plan-review-compact",
+    "moa-findings-compact",
+    "moa-prompt-compact"
   ]
 }

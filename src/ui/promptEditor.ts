@@ -1,14 +1,15 @@
-import { spawnSync } from "node:child_process";
-import { existsSync } from "node:fs";
-import { join } from "node:path";
+/**
+ * Prompt editor — the generated `PromptEditor` dialog over a prefilled buffer:
+ * Enter submits, shift+enter adds a line, esc cancels, and `@name` searches the
+ * repo's file paths (Tab completes the first match). The paths come from pi's
+ * bundled `fd` when there is one, else from a walk of the working directory.
+ */
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync, readdirSync } from "node:fs";
+import { join, relative } from "node:path";
 
-import { ExtensionEditorComponent, getAgentDir, type ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { BLOCKED_ON_USER } from "./programStatus.ts";
-import { canProbeSize, dialogFits, MOA_PROMPT_DIALOG_SIZE, readTerminalSize } from "./dialog-fit.ts";
+import { getAgentDir, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { openPromptEditorDialog } from "./moa-dialogs.ts";
-import { CombinedAutocompleteProvider, Container, Editor, Text, type Focusable, type TUI } from "@earendil-works/pi-tui";
-
-type KeybindingsManager = ConstructorParameters<typeof ExtensionEditorComponent>[1];
 
 let fdPath: string | null | undefined;
 
@@ -24,70 +25,88 @@ export function resolveFdPath(): string | null {
 			if (spawnSync(command, ["--version"], { stdio: "ignore" }).status === 0) return fdPath = command;
 		}
 	} catch {
-		// Path lookup is an optional enhancement; regular path completion still works.
+		// Path lookup is an optional enhancement; the directory walk still works.
 	}
 
 	return fdPath = null;
 }
 
-export class PromptEditorComponent extends Container implements Focusable {
-	private readonly editor: Editor;
-	private readonly inner: ExtensionEditorComponent;
+/** The most paths the `@name` search is given; a larger repo is cut, not stalled on. */
+export const MAX_REPO_PATHS = 4000;
+/** How long fd may take before the walk takes over. */
+const FD_TIMEOUT_MS = 2000;
+/** Directories neither lister enters, with or without a `.gitignore` saying so. */
+const SKIPPED_DIRECTORIES = new Set([".git", "node_modules"]);
 
-	constructor(
-		tui: TUI,
-		keybindings: KeybindingsManager,
-		title: string,
-		prefill: string | undefined,
-		done: (value: string | undefined) => void,
-		cwd: string,
-	) {
-		super();
-		this.inner = new ExtensionEditorComponent(tui, keybindings, title, prefill, done, () => done(undefined));
-		this.addChild(this.inner);
-
-		// pi-coding-agent may resolve a nested pi-tui copy, so retain a structural
-		// fallback when the primary instanceof guard has a different class identity.
-		const editor = this.inner.children.find((child): child is Editor => (
-			child instanceof Editor
-			|| (
-				typeof (child as Editor).setAutocompleteProvider === "function"
-				&& typeof (child as Editor).isShowingAutocomplete === "function"
-				&& typeof (child as Editor).getText === "function"
-			)
-		));
-		if (!editor) throw new Error("ExtensionEditorComponent did not contain an Editor");
-		this.editor = editor;
-		this.editor.setAutocompleteProvider(new CombinedAutocompleteProvider([], cwd, resolveFdPath()));
-
-		this.addChild(new Text("Tab completes file paths · @name searches the repo", 1, 0));
-	}
-
-	get focused(): boolean {
-		return this.inner.focused;
-	}
-
-	set focused(value: boolean) {
-		this.inner.focused = value;
-	}
-
-	handleInput(data: string): void {
-		if (this.editor.isShowingAutocomplete()) {
-			this.editor.handleInput(data);
+function runFd(fd: string, cwd: string): Promise<string[] | undefined> {
+	return new Promise((resolve) => {
+		let child: ReturnType<typeof spawn>;
+		try {
+			const excludes = [...SKIPPED_DIRECTORIES].flatMap((dir) => ["--exclude", dir]);
+			child = spawn(fd, ["--type", "f", "--hidden", ...excludes, "--color", "never", "--max-results", String(MAX_REPO_PATHS)], {
+				cwd,
+				stdio: ["ignore", "pipe", "ignore"],
+			});
+		} catch {
+			resolve(undefined);
 			return;
 		}
-		this.inner.handleInput(data);
-	}
-
-	dispose(): void {}
+		let out = "";
+		const timer = setTimeout(() => {
+			child.kill();
+			resolve(undefined);
+		}, FD_TIMEOUT_MS);
+		child.stdout?.on("data", (chunk: Buffer | string) => {
+			out += chunk.toString();
+		});
+		child.on("error", () => {
+			clearTimeout(timer);
+			resolve(undefined);
+		});
+		child.on("close", (code) => {
+			clearTimeout(timer);
+			resolve(code === 0 ? out.split("\n").filter(Boolean).map((p) => p.replace(/^\.\//, "")).sort() : undefined);
+		});
+	});
 }
 
+/** Files under `root` as paths relative to it, breadth first, skipping `.git` and `node_modules`. */
+export function walkRepoPaths(root: string, limit = MAX_REPO_PATHS): string[] {
+	const paths: string[] = [];
+	const queue = [root];
+	while (queue.length > 0 && paths.length < limit) {
+		const dir = queue.shift()!;
+		let entries: import("node:fs").Dirent[];
+		try {
+			entries = readdirSync(dir, { withFileTypes: true });
+		} catch {
+			continue;
+		}
+		for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
+			const full = join(dir, entry.name);
+			if (entry.isDirectory()) {
+				if (!SKIPPED_DIRECTORIES.has(entry.name)) queue.push(full);
+			} else if (entry.isFile()) {
+				paths.push(relative(root, full).split("\\").join("/"));
+				if (paths.length >= limit) break;
+			}
+		}
+	}
+	return paths.sort();
+}
+
+/** The repo's file paths for the editor's `@name` search, relative to `cwd`. */
+export async function listRepoPaths(cwd: string): Promise<string[]> {
+	const fd = resolveFdPath();
+	if (fd) {
+		const found = await runFd(fd, cwd);
+		if (found) return found;
+	}
+	return walkRepoPaths(cwd);
+}
+
+/** Open the prompt editor. In TUI mode it is the generated dialog; elsewhere pi's own editor. */
 export async function showPromptEditor(ctx: ExtensionContext, title: string, prefill?: string): Promise<string | undefined> {
 	if (ctx.mode !== "tui") return ctx.ui.editor(title, prefill);
-	if (canProbeSize(ctx) && dialogFits(await readTerminalSize(ctx), MOA_PROMPT_DIALOG_SIZE)) {
-		return openPromptEditorDialog(ctx, title, prefill);
-	}
-	return ctx.ui.custom<string | undefined>((tui, _theme, keybindings, done) => (
-		new PromptEditorComponent(tui, keybindings, title, prefill, done, ctx.cwd)
-	), { blocked: BLOCKED_ON_USER });
+	return openPromptEditorDialog(ctx, title, prefill, await listRepoPaths(ctx.cwd));
 }

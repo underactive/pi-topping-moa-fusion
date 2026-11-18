@@ -22,8 +22,10 @@ const sourceFiles = readdirSync(path.join(root, "src"), { recursive: true, withF
 const scannedFiles = [...new Set([...trackedFiles, ...sourceFiles, "package-lock.json"])]
 	.filter((file) => existsSync(path.join(root, file)));
 
+// The parity case for the plan review dialog is named after the dialog, not the old extension name.
+const notLegacy = /moa-plan-review/g;
 const legacyReferences = scannedFiles.filter((file) => {
-	const content = readFileSync(path.join(root, file), "utf8");
+	const content = readFileSync(path.join(root, file), "utf8").replace(notLegacy, "");
 	return legacyForms.some((legacyForm) => content.includes(legacyForm));
 });
 

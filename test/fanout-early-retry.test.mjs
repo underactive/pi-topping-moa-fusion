@@ -108,7 +108,9 @@ function createScenario({ proposerRefs = refs.slice(0, 3), maxConcurrency = 3, s
 				selections.push({ prompt, choices });
 				return selectAnswer?.(prompt, choices) ?? choices[1];
 			},
-			custom: async () => pickedRef,
+			// The replacement picker is a generated dialog mounted through ui.custom; stand in
+			// for it by resolving the outcome its component would have handed pi.
+			custom: async () => ({ ok: true, value: pickedRef }),
 		},
 	};
 	const widget = new MoaProgressWidget(ctx, (ref) => ctx.modelRegistry.find(ref.provider, ref.id)?.contextWindow, {}, "early-retry-test");

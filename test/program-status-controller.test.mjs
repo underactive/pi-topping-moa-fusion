@@ -143,7 +143,8 @@ try {
 			{ state: "blocked", kind: "question", message: "MoA Fusion is waiting for you", app: "pi" },
 			"the Proposed Plan overlay reports Blocked during exit_plan_mode's pi turn",
 		);
-		answerReview("keep");
+		// The review is a generated dialog mounted through ui.custom: pi receives the outcome its component hands `done`.
+		answerReview({ ok: true, value: "keep" });
 		const exitResult = await exitCall;
 		assert.equal(exitResult.structuredContent?.status, "keep_planning");
 		assert.equal(reports.at(-1)?.state, "working", "answering the plan review hands Working back to pi's turn");

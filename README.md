@@ -480,17 +480,16 @@ src/
 │   ├── verdicts.ts
 │   └── planlessRetry.ts
 └── ui/
-    ├── chrome.ts            # Shared overlay frame/render primitives
-    ├── menu.ts
+    ├── generated/           # Dialogs ported from the ../opentui-dialogs mockups (`npm run port:ui`); do not edit
+    ├── moa-dialogs.ts       # Adapters: extension state into each generated dialog's props, its result back
+    ├── chrome.ts            # Shared frame/render primitives for the hand-written widget and working card
     ├── agentStatus.ts
-    ├── twoPaneModelThinking.ts
-    ├── modelLabel.ts
     ├── moaModelPicker.ts
-    ├── rosterEditor.ts       # Staged agent-roster manager for /mf-plan-settings
     ├── opinionModelPicker.ts
     ├── debateModelPicker.ts
-    ├── moaSetupOverlay.ts
+    ├── moaSetupOverlay.ts     # /mf-plan-settings, with the nested agent-roster manager
     ├── moaProgressWidget.ts
+    ├── programStatus.ts
     ├── agentTranscript.ts      # Shared Observe/inline-preview transcript formatting
     ├── planReviewOverlay.ts
     ├── conflictOverlay.ts

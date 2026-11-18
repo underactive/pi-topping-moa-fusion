@@ -16,107 +16,95 @@ if (!process.execArgv.includes("--experimental-transform-types")) {
 	process.exit(0);
 }
 
-const { initTheme } = await import("@earendil-works/pi-coding-agent");
-const { showPromptEditor, resolveFdPath } = await import("../src/ui/promptEditor.ts");
-initTheme();
+const { listRepoPaths, resolveFdPath, showPromptEditor, walkRepoPaths } = await import("../src/ui/promptEditor.ts");
+const { dialogHarness, KEYS } = await import("./helpers/opentui-dialog.mjs");
 const fixture = mkdtempSync(path.join(tmpdir(), "moa-prompt-editor-"));
-
-function waitFor(predicate, message) {
-	return new Promise((resolve, reject) => {
-		const deadline = Date.now() + 1_000;
-		const check = () => {
-			if (predicate()) return resolve();
-			if (Date.now() >= deadline) return reject(new Error(message));
-			setTimeout(check, 5);
-		};
-		check();
-	});
-}
-
-function mount(prefill = "") {
-	let component;
-	let doneCalled = false;
-	let doneValue;
-	let resolveResult;
-	const result = showPromptEditor({
-		mode: "tui",
-		cwd: fixture,
-		ui: {
-			custom: (factory) => new Promise((resolve) => {
-				resolveResult = resolve;
-				component = factory(
-					{ requestRender: () => {} },
-					{ fg: (_color, text) => text },
-					{ matches: () => false },
-					(value) => {
-						doneCalled = true;
-						doneValue = value;
-						resolve(value);
-					},
-				);
-			}),
-			editor: () => { throw new Error("TUI prompt editor must use ui.custom"); },
-		},
-	}, "Prompt", prefill);
-	return {
-		component,
-		done: () => ({ called: doneCalled, value: doneValue }),
-		result,
-		resolveResult,
-	};
-}
 
 try {
 	mkdirSync(path.join(fixture, "src"));
+	mkdirSync(path.join(fixture, "node_modules", "dep"), { recursive: true });
+	mkdirSync(path.join(fixture, ".git"));
 	writeFileSync(path.join(fixture, "README.md"), "readme");
 	writeFileSync(path.join(fixture, "alpha.ts"), "alpha");
 	writeFileSync(path.join(fixture, "apple.ts"), "apple");
 	writeFileSync(path.join(fixture, "src", "alpha.ts"), "nested alpha");
+	writeFileSync(path.join(fixture, "node_modules", "dep", "index.js"), "dep");
+	writeFileSync(path.join(fixture, ".git", "HEAD"), "ref");
 
+	// The directory walk lists files relative to the root, skipping .git and node_modules, and respects the cap.
+	assert.deepEqual(walkRepoPaths(fixture), ["README.md", "alpha.ts", "apple.ts", "src/alpha.ts"]);
+	assert.equal(walkRepoPaths(fixture, 2).length, 2, "the walk stops at the cap");
+
+	// Whichever lister answers (fd or the walk), the repo's files are what `@name` searches.
+	const listed = await listRepoPaths(fixture);
+	for (const expected of ["README.md", "alpha.ts", "apple.ts", "src/alpha.ts"]) assert.ok(listed.includes(expected), `${expected} is listed`);
+	assert.ok(!listed.some((p) => p.startsWith("node_modules/")), "dependencies are not offered");
+
+	const mount = async (prefill) => {
+		const h = dialogHarness({ cwd: fixture });
+		const pending = showPromptEditor(h.ctx, "Prompt", prefill);
+		await h.mounted();
+		return { h, pending };
+	};
+
+	// `@` opens the repo search; Tab completes the first match into the buffer.
 	{
-		const mounted = mount();
-		mounted.component.handleInput("REA");
-		mounted.component.handleInput("\t");
-		await waitFor(() => mounted.component.editor.getText() === "README.md", "Tab must complete a unique path");
-		mounted.component.handleInput("\u001b");
-		await mounted.result;
+		const { h, pending } = await mount();
+		assert.deepEqual({ ...h.options().blocked }, { kind: "question", message: "MoA Fusion is waiting for you" });
+		h.send("@REA");
+		assert.match(h.text(), /@REA — fd search · tab completes/);
+		assert.match(h.text(), /▸ README\.md/, "the match is offered");
+		h.send(KEYS.tab);
+		assert.doesNotMatch(h.text(), /fd search/, "the search closes once completed");
+		h.send(KEYS.enter);
+		assert.equal(await pending, "README.md", "Tab completes the path into the buffer");
 	}
 
+	// A nested path completes from the working directory.
 	{
-		const mounted = mount();
-		mounted.component.handleInput("src/a");
-		mounted.component.handleInput("\t");
-		await waitFor(() => mounted.component.editor.getText() === "src/alpha.ts", "Tab must resolve nested paths from ctx.cwd");
-		mounted.component.handleInput("\u001b");
-		await mounted.result;
+		const { h, pending } = await mount();
+		h.send("@src/a", KEYS.tab, KEYS.enter);
+		assert.equal(await pending, "src/alpha.ts");
 	}
 
+	// Several matches are listed; Esc cancels the prompt.
 	{
-		const mounted = mount();
-		mounted.component.handleInput("a");
-		mounted.component.handleInput("\t");
-		await waitFor(() => mounted.component.editor.isShowingAutocomplete(), "Multiple paths must open autocomplete");
-		mounted.component.handleInput("\u001b");
-		assert.equal(mounted.component.editor.isShowingAutocomplete(), false, "Esc must close autocomplete first");
-		assert.equal(mounted.done().called, false, "Esc must not cancel the prompt while autocomplete is open");
-		mounted.component.handleInput("\u001b");
-		assert.equal(await mounted.result, undefined, "A second Esc must cancel the prompt");
+		const { h, pending } = await mount();
+		h.send("@a");
+		const frame = h.text();
+		assert.match(frame, /alpha\.ts/);
+		assert.match(frame, /apple\.ts/);
+		h.send(KEYS.escape);
+		assert.equal(await pending, undefined, "Esc cancels the prompt");
 	}
 
+	// Prefill appears in the editor and Enter submits what is typed.
 	{
-		const mounted = mount("prefilled text");
-		assert.equal(mounted.component.editor.getText(), "prefilled text", "Prefill must appear in the editor");
-		mounted.component.handleInput("\u001b");
-		await mounted.result;
+		const { h, pending } = await mount("prefilled text");
+		assert.match(h.text(), /prefilled text/, "prefill must appear in the editor");
+		h.send(KEYS.escape);
+		await pending;
+	}
+	{
+		const { h, pending } = await mount();
+		h.send("submit this", KEYS.enter);
+		assert.equal(await pending, "submit this", "Enter submits editor text");
 	}
 
+	// At 80x24 the editor keeps its buttons and legend on screen.
 	{
-		const mounted = mount();
-		mounted.component.handleInput("submit this");
-		mounted.component.handleInput("\r");
-		assert.equal(await mounted.result, "submit this", "Enter must submit editor text");
+		const h = dialogHarness({ cwd: fixture, rows: 24, columns: 80 });
+		const pending = showPromptEditor(h.ctx, "Prompt", "some text");
+		await h.mounted();
+		assert.ok(h.lines(80).length <= 24, "fits 24 rows");
+		h.send("@a");
+		assert.ok(h.lines(80).length <= 24, "fits 24 rows with the search open");
+		assert.match(h.text(80), /Submit\s+Cancel/);
+		h.send(KEYS.escape);
+		await pending;
 	}
 
+	// Outside TUI mode pi's own editor is used.
 	{
 		let customCalled = false;
 		const value = await showPromptEditor({
@@ -128,7 +116,7 @@ try {
 			},
 		}, "Prompt");
 		assert.equal(value, "fallback value", "Non-TUI mode must retain ui.editor behavior");
-		assert.equal(customCalled, false, "Non-TUI mode must not construct a custom editor");
+		assert.equal(customCalled, false, "Non-TUI mode must not open a dialog");
 	}
 
 	const fdPath = resolveFdPath();
@@ -137,4 +125,4 @@ try {
 	rmSync(fixture, { recursive: true, force: true });
 }
 
-console.log("Prompt editor autocomplete tests passed.");
+console.log("Prompt editor tests passed.");

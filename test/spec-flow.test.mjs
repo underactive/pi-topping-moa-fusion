@@ -14,6 +14,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
 
 // src/index.ts transitively loads overlays that use TypeScript parameter
 // properties, so re-execute this file under Node's TypeScript transform.
@@ -179,11 +180,25 @@ function createHarness(options = {}) {
 		},
 	};
 
+	// The review and the prompt editor are generated dialogs mounted through ui.custom: the
+	// factory mounts them against this theme double and terminal size, and `done` receives the
+	// outcome the component hands pi.
 	const theme = {
 		fg: (_color, text) => text,
 		bg: (_color, text) => text,
+		colors: {},
+		getColorMode: () => "truecolor",
 	};
-	const tui = { requestRender: () => {} };
+	const tui = { requestRender: () => {}, terminal: { rows: 40, columns: 120 } };
+	const frameOf = (component) => component.render(120).map((line) => stripTerminalSequences(line)).join("\n");
+	/** Which dialog a mounted component draws, from its frame: the review legend or the editor legend. */
+	const dialogName = (component) => {
+		if (component?.constructor?.name === "WorkingOverlayComponent") return "WorkingOverlayComponent";
+		const frame = frameOf(component);
+		if (/a\/enter /.test(frame)) return "PlanReviewOverlay";
+		if (/shift\+enter/.test(frame)) return "PromptEditorComponent";
+		return "UnknownComponent";
+	};
 	const ui = {
 		notify: (message, level) => { notifications.push({ message, level }); },
 		setStatus: () => {},
@@ -214,13 +229,22 @@ function createHarness(options = {}) {
 			};
 			try {
 				component = factory(tui, theme, {}, done);
-				const name = component?.constructor?.name ?? "UnknownComponent";
-				customCalls.push({ name, component, options: customOptions });
+				const name = dialogName(component);
+				const call = { name, component, options: customOptions };
+				customCalls.push(call);
 				if (name === "PlanReviewOverlay") {
 					if (reviewDecisions.length === 0) throw new Error("Unexpected planning brief review");
+					// Page through the review before deciding, so a test can read everything it showed.
+					call.pages = [frameOf(component)];
+					for (let page = 0; page < 30; page++) {
+						component.handleInput("d");
+						const next = frameOf(component);
+						if (next === call.pages.at(-1)) break;
+						call.pages.push(next);
+					}
 					const decision = reviewDecisions.shift();
 					if (decision === "force-chat") {
-						done("chat");
+						done({ ok: true, value: { chat: "" } });
 					} else {
 						const key = { approve: "a", keep: "q", edit: "e", chat: "c" }[decision];
 						if (!key) throw new Error(`Unknown review decision: ${decision}`);
@@ -228,7 +252,7 @@ function createHarness(options = {}) {
 					}
 				} else if (name === "PromptEditorComponent") {
 					if (promptReplies.length === 0) throw new Error("Unexpected prompt editor");
-					done(promptReplies.shift());
+					done({ ok: true, value: promptReplies.shift() });
 				} else if (name === "WorkingOverlayComponent" && workingOverlayEscapes > 0) {
 					workingOverlayEscapes--;
 					component.handleInput("\x1b");
@@ -306,11 +330,20 @@ test("normal flow asks adaptive questions, saves only the reviewed spec, and pre
 
 	const review = harness.customCalls.find(({ name }) => name === "PlanReviewOverlay");
 	assert.ok(review, "the planning brief review should open");
-	const reviewedArtifact = review.component.planMarkdown;
 	const specPath = path.join(artifactDirectory(harness.repo), `${SPEC_SLUG}__spec.md`);
-	assert.equal(readFileSync(specPath, "utf8"), reviewedArtifact);
-	assert.match(reviewedArtifact, /Follow the operating system\./);
-	assert.match(reviewedArtifact, /Theme persistence and both visual states\./);
+	const saved = readFileSync(specPath, "utf8");
+	assert.match(saved, /^# Planning Brief\n/);
+	// The saved spec is the brief the review showed: its answers and every section's text were on the review's pages.
+	const reviewed = review.pages.join("\n");
+	for (const line of [
+		"Follow the operating system.",
+		"Theme persistence and both visual states.",
+		// The prose lines: not headings, and not the code fence, whose markers are syntax and whose line wraps.
+		...validBrief().split("## Planning prompt")[0].split("\n").filter((line) => line && !line.startsWith("#")),
+	]) {
+		assert.ok(saved.includes(line), `the saved spec has ${JSON.stringify(line)}`);
+		assert.ok(reviewed.includes(line), `the review showed ${JSON.stringify(line)}`);
+	}
 	assert.deepEqual(artifactNames(harness.repo), [`${SPEC_SLUG}__spec.md`]);
 	assert.equal(artifactNames(harness.repo).some((name) => name.endsWith("__plan.md")), false);
 	assert.equal(harness.insertedEditorText.length, 1);
@@ -473,7 +506,10 @@ test("revision feedback includes the previous brief and stops after three rounds
 	assert.match(revisionCalls[0].task, /First feedback/);
 	assert.match(revisionCalls[0].task, /Add initial to the application/);
 	const reviews = harness.customCalls.filter(({ name }) => name === "PlanReviewOverlay");
-	assert.equal(reviews[3].component.allowChat, false);
+	// Revising is offered until the last round, as a button and in the legend.
+	assert.match(reviews[0].pages[0], /Revise/);
+	assert.match(reviews[0].pages[0], /c revise/);
+	assert.doesNotMatch(reviews[3].pages[0], /Revise|c revise/, "the last round offers no revision");
 	assert.match(messages(harness), /Maximum planning brief revision rounds reached/);
 });
 

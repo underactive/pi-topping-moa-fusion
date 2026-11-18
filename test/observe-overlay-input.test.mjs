@@ -4,8 +4,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// observeOverlay.ts uses TypeScript parameter properties, so execute this
-// assertion script under Node's TS transform before dynamically importing it.
+// The generated dialogs import pi's extension API, so run under the TS transform.
 if (!process.execArgv.includes("--experimental-transform-types")) {
 	try {
 		execFileSync(process.execPath, ["--experimental-transform-types", fileURLToPath(import.meta.url)], {
@@ -17,7 +16,8 @@ if (!process.execArgv.includes("--experimental-transform-types")) {
 	process.exit(0);
 }
 
-const { showObserveOverlay } = await import("../src/ui/observeOverlay.ts");
+const { formatAgentMarkdown, observeDialogAgents, showObserveOverlay } = await import("../src/ui/observeOverlay.ts");
+const { dialogHarness, KEYS } = await import("./helpers/opentui-dialog.mjs");
 const root = path.resolve(import.meta.dirname, "..");
 const indexSource = readFileSync(path.join(root, "src", "planning", "tools", "enterPlanMode.ts"), "utf8");
 assert.match(
@@ -25,79 +25,144 @@ assert.match(
 	/if \(host\.getActiveObserveSession\(\)\?\.overlayOpen\) return undefined;\s*if \(session\.overlayOpen\) return undefined;/,
 );
 
-async function mountObserver() {
-	let component;
-	let closed = 0;
-	const session = {
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+const text = (content) => ({ role: "assistant", content: [{ type: "text", text: content }] });
+
+function makeSession(lines = 3) {
+	return {
 		title: "MoA fan-out",
 		phase: "fanout",
-		agents: [{
-			label: "Proposer 1",
-			model: "test/model",
-			task: "test task",
-			messages: [],
-			state: "working",
-		}],
+		agents: [
+			{
+				label: "Proposer 1",
+				model: "test/model",
+				task: "test task",
+				messages: Array.from({ length: lines }, (_unused, i) => text(`Line ${i + 1} of the transcript.`)),
+				state: "working",
+			},
+			{ label: "Proposer 2", model: "test/other", task: "second task", messages: [text("Second agent text.")], state: "done" },
+		],
+		synthesizer: { label: "Synthesizer", model: "test/synth", task: "merge", messages: [text("Merging.")], state: "working" },
 		overlayOpen: true,
 	};
-	const ctx = {
-		mode: "tui",
-		ui: {
-			custom: async (factory) => {
-				component = factory({ requestRender: () => {} }, {}, undefined, () => { closed++; });
-			},
-		},
-	};
-
-	await showObserveOverlay(ctx, session);
-	return { component, closed: () => closed, session };
 }
 
-for (const key of ["\u001b", "q", "Q"]) {
-	const { component, closed, session } = await mountObserver();
-	component.handleInput(key);
-	assert.equal(closed(), 1, `${JSON.stringify(key)} must close the observer`);
+// Observed transcript text never carries terminal controls, in either rendering.
+const unsafe = {
+	label: "Proposer 1",
+	model: "test/model",
+	task: "test task",
+	messages: [{ role: "assistant", content: [{ type: "text", text: "clipboard: \u001b]52;c;YWJj\u0007 cursor: \u001b[2D" }] }],
+	state: "done",
+};
+assert.doesNotMatch(formatAgentMarkdown(unsafe), /[\u001b\u0007]/, "observed transcript text must not contain terminal controls");
+assert.match(formatAgentMarkdown(unsafe), /^## Proposer 1\n_test\/model · done_\n\n\*\*Task:\*\* test task\n/);
+{
+	const [agent] = observeDialogAgents({ ...makeSession(), agents: [unsafe] });
+	assert.doesNotMatch(agent.body, /[\u001b\u0007]/, "the dialog's body is stripped too");
+	assert.ok(agent.body.includes("clipboard:") && agent.body.includes("cursor:"), "safe text remains");
+	assert.deepEqual(agent.lines, [], "the body stands in for the line list");
+}
+
+// While synthesizing, the synthesizer is the only agent on offer.
+{
+	const session = { ...makeSession(), phase: "synthesizing" };
+	assert.deepEqual(observeDialogAgents(session).map((agent) => agent.label), ["Synthesizer"]);
+	assert.deepEqual(observeDialogAgents({ ...session, synthesizer: undefined }), []);
+}
+
+// Esc, Ctrl+C, q and Q close the observer without touching the agents.
+for (const key of [KEYS.escape, KEYS.ctrlC, "q", "Q"]) {
+	const session = makeSession();
+	const h = dialogHarness();
+	const pending = showObserveOverlay(h.ctx, session);
+	await h.mounted();
+	assert.equal(h.options().blocked, undefined, "a read-only viewer does not report the user as blocked");
+	assert.equal(typeof session.closeOverlay, "function", "the session can force-close the overlay while it is open");
+	h.send(key);
+	await pending;
 	assert.equal(session.agents[0].state, "working", `${JSON.stringify(key)} must not cancel the agent`);
-	component.dispose();
+	assert.equal(session.closeOverlay, undefined, "the bridge is cleared once the overlay is gone");
 }
 
-// `d` is swallowed while pinned to bottom (matches the existing j/PageDown/Ctrl+F guard).
+// The viewer follows the newest output until unpinned; `d` is swallowed while pinned.
 {
-	const { component } = await mountObserver();
-	const before = component.scrollOffset;
-	component.handleInput("d");
-	assert.equal(component.scrollOffset, before, "'d' must be swallowed while pinned to bottom");
-	assert.equal(component.pinnedToBottom, true, "'d' must not unpin while pinned to bottom");
-	component.dispose();
+	const session = makeSession(60);
+	const h = dialogHarness({ rows: 30 });
+	const pending = showObserveOverlay(h.ctx, session);
+	await h.mounted();
+	const pinned = h.text();
+	assert.match(pinned, /· pinned/, "the viewer starts pinned to the newest output");
+	assert.match(pinned, /Line 60 of the transcript/, "the newest line is on screen");
+	assert.match(pinned, /agent 1\/2/);
+	h.send("d");
+	assert.equal(h.text(), pinned, "'d' is swallowed while pinned to bottom");
+	h.send(KEYS.pageDown);
+	assert.equal(h.text(), pinned, "PageDown is swallowed while pinned to bottom");
+	h.send("k");
+	assert.doesNotMatch(h.text(), /· pinned/, "'k' unpins");
+	assert.match(h.text(), /Line 59 of the transcript/, "'k' scrolls up from the bottom");
+	assert.doesNotMatch(h.text(), /Line 1 of the transcript/, "unpinning must not jump to the top");
+	h.send("u");
+	const pagedUp = h.text();
+	assert.doesNotMatch(pagedUp, /Line 60 of the transcript/, "'u' pages away from the bottom");
+	h.send("d");
+	const pagedDown = h.text();
+	assert.notEqual(pagedDown, pagedUp, "'d' pages back down once unpinned");
+	h.send(KEYS.pageUp);
+	assert.equal(h.text(), pagedUp, "PageUp pages by the same amount as 'u'");
+	h.send(KEYS.pageDown);
+	assert.equal(h.text(), pagedDown, "PageDown pages by the same amount as 'd'");
+	h.send(KEYS.ctrlB);
+	assert.equal(h.text(), pagedUp, "ctrl+b pages up like 'u'");
+	h.send(KEYS.ctrlF);
+	assert.equal(h.text(), pagedDown, "ctrl+f pages down like 'd'");
+	h.send("p");
+	assert.match(h.text(), /· pinned/, "'p' pins to the newest output");
+	h.send("p");
+	assert.doesNotMatch(h.text(), /· pinned/);
+	assert.match(h.text(), /Line 60 of the transcript/, "'p' unpins where the view is, at the bottom");
+	h.send(KEYS.end);
+	assert.match(h.text(), /· pinned/, "end pins to the newest output again");
+	h.send("2");
+	assert.match(h.text(), /Second agent text/, "the number keys switch agent during the fan-out");
+	assert.match(h.text(), /agent 2\/2/);
+	h.send(KEYS.escape);
+	await pending;
 }
 
-// `d` pages down by the same amount as the canonical PageDown escape sequence, once unpinned.
+// The transcript streams while the overlay is open: new text shows on the next tick.
 {
-	const { component } = await mountObserver();
-	component.handleInput("k"); // unpin from the bottom
-	const afterUnpin = component.scrollOffset;
-	component.handleInput("\u001b[6~"); // PageDown
-	const pageDownDelta = component.scrollOffset - afterUnpin;
-
-	component.scrollOffset = afterUnpin;
-	component.handleInput("d");
-	const dDelta = component.scrollOffset - afterUnpin;
-	assert.equal(dDelta, pageDownDelta, "'d' must page down by the same amount as PageDown");
-	component.dispose();
+	const session = makeSession(1);
+	const h = dialogHarness();
+	const pending = showObserveOverlay(h.ctx, session);
+	await h.mounted();
+	assert.doesNotMatch(h.text(), /Arrived later/);
+	session.agents[0].messages.push(text("Arrived later."));
+	await sleep(250);
+	assert.match(h.text(), /Arrived later/, "the viewer is drawn from the live session every tick");
+	session.closeOverlay?.();
+	await pending;
 }
 
-// `u` pages up by the same amount as the canonical PageUp escape sequence, and unpins from the bottom.
+// At 80x24 the viewer keeps its footer on screen.
 {
-	const { component: pageUpComponent } = await mountObserver();
-	pageUpComponent.handleInput("\u001b[5~"); // PageUp
-	const pageUpDelta = pageUpComponent.scrollOffset;
-	pageUpComponent.dispose();
-
-	const { component } = await mountObserver();
-	component.handleInput("u");
-	assert.equal(component.scrollOffset, pageUpDelta, "'u' must page up by the same amount as PageUp");
-	assert.equal(component.pinnedToBottom, false, "'u' must unpin from the bottom");
-	component.dispose();
+	const session = makeSession(60);
+	const h = dialogHarness({ rows: 24, columns: 80 });
+	const pending = showObserveOverlay(h.ctx, session);
+	await h.mounted();
+	const lines = h.lines(80);
+	assert.ok(lines.length <= 24, `fits 24 rows, drew ${lines.length}`);
+	assert.match(lines.join("\n"), /enter\/esc\/q close/);
+	h.send(KEYS.escape);
+	await pending;
 }
 
-console.log("Observe overlay input tests passed.");
+// Outside TUI mode there is no overlay surface.
+{
+	let customCalls = 0;
+	await showObserveOverlay({ mode: "rpc", ui: { custom: async () => { customCalls++; } } }, makeSession());
+	assert.equal(customCalls, 0);
+}
+
+console.log("Observe overlay tests passed.");

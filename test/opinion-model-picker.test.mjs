@@ -14,126 +14,89 @@ if (!process.execArgv.includes("--experimental-transform-types")) {
 	process.exit(0);
 }
 
-const ENTER = "\r";
-const ESCAPE = "\u001b";
-const UP = "\u001b[A";
-const DOWN = "\u001b[B";
-const POINTER = ">";
-const WIDTH = 96;
-
 const tempRoot = mkdtempSync(path.join(tmpdir(), "opinion-picker-test-"));
 const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
-const previousRows = process.stdout.rows;
 try {
 	process.env.PI_CODING_AGENT_DIR = path.join(tempRoot, "agent");
 	mkdirSync(process.env.PI_CODING_AGENT_DIR, { recursive: true });
-	process.stdout.rows = 40;
 
 	const { showOpinionModelPicker } = await import("../src/ui/opinionModelPicker.ts");
-	const { initTheme } = await import("@earendil-works/pi-coding-agent");
-	const { visibleWidth } = await import("@earendil-works/pi-tui");
-	initTheme(undefined, false);
+	const { dialogHarness, KEYS } = await import("./helpers/opentui-dialog.mjs");
 
-	const theme = { fg: (_color, text) => text, bg: (_color, text) => text, bold: (text) => text };
-	const tui = { requestRender() {} };
 	const models = [
 		{ provider: "anthropic", id: "claude-haiku-4-5", reasoning: true },
 		{ provider: "anthropic", id: "claude-opus-4-6", reasoning: true },
 	];
-	const makeCtx = (drive) => ({
-		hasUI: true,
-		mode: "tui",
-		model: models[1],
-		modelRegistry: {
-			getAll: () => models,
-			getAvailable: () => models,
-			find: () => undefined,
-			getRegisteredProviderIds: () => [],
-		},
-		ui: {
-			custom: (factory) => {
-				let settle;
-				const closed = new Promise((resolve) => { settle = resolve; });
-				const component = factory(tui, theme, {}, settle);
-				drive(component, settle);
-				return closed;
-			},
-		},
-	});
-	const views = (component, width = WIDTH) => ({
-		lines: () => component.render(width),
-		text: () => component.render(width).join("\n"),
-		row: (label) => {
-			const found = component.render(width).find((line) => line.includes(label));
-			assert.ok(found, `missing row ${label}`);
-			return found;
-		},
-	});
+	const registry = {
+		getAll: () => models,
+		getAvailable: () => models,
+		find: () => undefined,
+		getRegisteredProviderIds: () => [],
+	};
+	const harness = (size) => dialogHarness({ ...size, model: models[1], modelRegistry: registry });
+	const assign = (h, filter, thinkingDirection) => {
+		h.send(KEYS.enter);
+		h.send(filter);
+		if (thinkingDirection) h.send(KEYS.tab, thinkingDirection);
+		h.send(KEYS.enter);
+	};
 
-	const result = await showOpinionModelPicker(makeCtx((component) => {
-		const view = views(component);
-		const initial = view.text();
-		assert.match(initial, /Select Opinion Models/);
-		assert.doesNotMatch(initial, /Mixture of Agents|Synthesizer|Implementer|Verifier/);
-		for (let index = 1; index <= 5; index++) assert.match(view.row(`Opinion ${index}`), /\(none\)/);
-		assert.match(view.row("Opinion 1"), new RegExp(POINTER));
-		assert.match(view.row("Get opinions"), /needs 1 opinion model/);
+	// Sparse slots assigned out of order come back slot-ordered, each with its own level.
+	{
+		const h = harness();
+		const pending = showOpinionModelPicker(h.ctx, "medium");
+		await h.mounted();
+		const initial = h.text();
+		assert.match(initial, /MF OPINION — CHOOSE OPINION MODELS/);
+		assert.doesNotMatch(initial, /Mixture of Agents|Synthesizer|Implementer|Verifier|Rounds/);
+		for (let index = 1; index <= 5; index++) assert.match(h.row(`Opinion ${index}`), /\(none\)/);
+		assert.match(h.row("Opinion 1"), /▸/);
+		assert.match(initial, /needs 1 opinion model/);
 
-		let cursor = 0;
-		const move = (target) => {
-			while (cursor < target) { component.handleInput(DOWN); cursor++; }
-			while (cursor > target) { component.handleInput(UP); cursor--; }
-		};
-		const assign = (slot, filter, thinkingDirection) => {
-			move(slot);
-			component.handleInput(ENTER);
-			for (const char of filter) component.handleInput(char);
-			if (thinkingDirection) {
-				component.handleInput("\t");
-				component.handleInput(thinkingDirection);
-			}
-			component.handleInput(ENTER);
-		};
+		h.send(KEYS.down, KEYS.down);
+		assign(h, "haiku", KEYS.down); // Opinion 3, high
+		assert.doesNotMatch(h.text(), /needs/, "one assignment enables the action");
+		h.send(KEYS.up, KEYS.up);
+		assign(h, "opus", KEYS.up); // Opinion 1, low
+		assert.match(h.row("Opinion 1"), /anthropic\/claude-opus-4-6 · thinking low/);
+		assert.match(h.row("Opinion 3"), /anthropic\/claude-haiku-4-5 · thinking high/);
+		assert.match(h.row("Opinion 2"), /\(none\)/);
+		h.send(KEYS.tab, KEYS.enter); // Get opinions
 
-		// Assign sparse slots out of order. The final result must remain slot-ordered.
-		assign(2, "haiku", DOWN); // Opinion 3, high
-		assert.doesNotMatch(view.row("Get opinions"), /needs/, "one assignment enables the action");
-		assign(0, "opus", UP); // Opinion 1, low
-		assert.match(view.row("Opinion 1"), /opus.*thinking: low/);
-		assert.match(view.row("Opinion 3"), /haiku.*thinking: high/);
-		assert.match(view.row("Opinion 2"), /\(none\)/);
-		move(5);
-		component.handleInput(ENTER);
-	}), "medium");
+		const result = await pending;
+		assert.deepEqual(result.models, [
+			{ provider: "anthropic", id: "claude-opus-4-6" },
+			{ provider: "anthropic", id: "claude-haiku-4-5" },
+		]);
+		assert.deepEqual(result.thinking, ["low", "high"]);
+		assert.equal(result.thinkingSelections["anthropic/claude-opus-4-6"], "low");
+		assert.equal(result.thinkingSelections["anthropic/claude-haiku-4-5"], "high");
+	}
 
-	assert.deepEqual(result.models, [
-		{ provider: "anthropic", id: "claude-opus-4-6" },
-		{ provider: "anthropic", id: "claude-haiku-4-5" },
-	]);
-	assert.deepEqual(result.thinking, ["low", "high"]);
-	assert.equal(result.thinkingSelections["anthropic/claude-opus-4-6"], "low");
-	assert.equal(result.thinkingSelections["anthropic/claude-haiku-4-5"], "high");
+	// Esc from the overview cancels the picker.
+	{
+		const h = harness();
+		const pending = showOpinionModelPicker(h.ctx, "medium");
+		await h.mounted();
+		h.send(KEYS.escape);
+		assert.equal(await pending, undefined);
+	}
 
-	const cancelled = await showOpinionModelPicker(makeCtx((component) => component.handleInput(ESCAPE)), "medium");
-	assert.equal(cancelled, undefined, "Esc from the overview cancels the picker");
-
-	process.stdout.rows = 10;
-	await showOpinionModelPicker(makeCtx((component, done) => {
-		const view = views(component);
-		let lines = view.lines();
-		assert.ok(lines.length <= 7);
-		assert.match(view.row("Opinion 1"), new RegExp(POINTER));
-		for (let index = 0; index < 5; index++) component.handleInput(DOWN);
-		lines = view.lines();
-		assert.ok(lines.length <= 7);
-		assert.match(view.row("Get opinions"), new RegExp(POINTER), "the compact window follows the action row");
-		for (const line of lines) assert.ok(visibleWidth(line) <= WIDTH);
-		done(undefined);
-	}), "medium");
+	// At 80x24 every slot row and the buttons stay on screen.
+	{
+		const h = harness({ rows: 24, columns: 80 });
+		const pending = showOpinionModelPicker(h.ctx, "medium");
+		await h.mounted();
+		const lines = h.lines(80);
+		assert.ok(lines.length <= 24, `fits 24 rows, drew ${lines.length}`);
+		for (let index = 1; index <= 5; index++) assert.match(h.row(`Opinion ${index}`, 80), /\(none\)/);
+		assert.match(lines.join("\n"), /Get opinions\s+Cancel/);
+		h.send(KEYS.escape);
+		await pending;
+	}
 
 	console.log("Opinion model picker tests passed.");
 } finally {
-	process.stdout.rows = previousRows;
 	if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
 	else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
 	rmSync(tempRoot, { recursive: true, force: true });

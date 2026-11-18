@@ -16,17 +16,30 @@ if (!process.execArgv.includes("--experimental-transform-types")) {
 
 import { CHAT_VALUE } from "../src/moa/conflicts.ts";
 import {
+	DIALOG_HEIGHT,
+	DIALOG_MAX_HEIGHT,
+	DIALOG_WIDTH,
+	cancelDialogAgents,
 	conflictAnswerOf,
 	fromDialogRosters,
 	moaPickOf,
 	openPromptEditorDialog,
 	pickResultOf,
+	planReviewDialogProps,
+	preflightDialogRosters,
+	reviewDecisionOf,
 	settingsDraftOf,
 	slotsOutOf,
 	stateOfSettingsDraft,
 	toDialogConflicts,
 	toDialogRosters,
 } from "../src/ui/moa-dialogs.ts";
+
+test("every dialog's full size is at least 80x24 and may take the whole terminal", () => {
+	for (const [name, width] of Object.entries(DIALOG_WIDTH)) assert.ok(width >= 80, `${name} is ${width} wide`);
+	for (const [name, height] of Object.entries(DIALOG_HEIGHT)) assert.ok(height >= 24, `${name} is ${height} tall`);
+	assert.equal(DIALOG_MAX_HEIGHT, 1);
+});
 
 test("pickResultOf maps back/undefined to undefined and keeps choices", () => {
 	assert.equal(pickResultOf("back"), undefined);
@@ -104,33 +117,45 @@ test("roster conversion round-trips complete rosters and drops incomplete ones",
 	assert.equal(roundTripped.length, 1);
 	assert.equal(roundTripped[0].name, "balanced");
 	assert.equal(roundTripped[0].proposers.length, 1);
+	assert.deepEqual(preflightDialogRosters(rosters).map((roster) => roster.name), ["balanced"], "the pre-flight offers complete rosters only");
 });
 
-test("settings draft conversion keeps state and persists rosters", () => {
+test("settings draft conversion carries the agents' wording, the roster names and the classifier pin", () => {
+	const agents = [{ menuLabel: "explore agent", title: "Explore agent — fast codebase recon", description: "Breadth, not depth." }];
 	const state = {
 		selections: [
-			{ provider: "anthropic", id: "claude-opus-4-5" },
-			{ provider: "anthropic", id: "claude-sonnet-4-5" },
 			{ provider: "anthropic", id: "claude-haiku-4-5" },
+			{ provider: "anthropic", id: "claude-opus-4-5" },
 		],
-		slotThinking: ["high", "medium", undefined],
+		slotThinking: ["off", undefined],
 		autoResolveConflicts: true,
 		useSummaryName: false,
 		maxConcurrentAgents: 4,
 		maxVerificationRepairs: 2,
 		minimalFanoutHeader: false,
-		rosters: [],
-		decision: { enabled: true, model: "auto", tierRosters: { COMPLEX: "balanced" } },
+		rosters: [{ name: "cheap", proposers: [], synthesizer: undefined, implementer: undefined, verifier: undefined }],
+		decision: { enabled: true, provider: "auto", model: "auto", timeoutMs: 3000, circuitBreakerEnabled: true, circuitBreakerCooldownSeconds: 30, tierRosters: { COMPLEX: "cheap", MEDIUM: "ghost" } },
 	};
-	const draft = settingsDraftOf(state, 2);
-	assert.equal(draft.agents.length, 2);
-	assert.deepEqual(draft.agents[0].model, { provider: "anthropic", id: "claude-opus-4-5" });
-	assert.equal(draft.agents[0].thinking, "high");
-	assert.deepEqual(draft.cheap, { provider: "anthropic", id: "claude-haiku-4-5" });
-	assert.equal(draft.decision.tierRosters.COMPLEX, "balanced");
-	const restored = stateOfSettingsDraft(draft, 2, state);
-	assert.equal(restored.decision.model, "auto");
-	assert.equal(restored.maxConcurrentAgents, 4);
+	const draft = settingsDraftOf(state, agents);
+	assert.deepEqual(draft.agents, [{ ...agents[0], model: { provider: "anthropic", id: "claude-haiku-4-5" }, thinking: "off" }]);
+	assert.deepEqual(draft.cheap, { provider: "anthropic", id: "claude-opus-4-5" });
+	assert.deepEqual(draft.rosters, [{ name: "cheap" }]);
+	assert.equal(draft.decision.model, "", "auto is the empty pin in the dialog");
+	assert.equal(draft.decision.tierRosters.COMPLEX, "cheap");
+
+	const pinned = settingsDraftOf({ ...state, decision: { ...state.decision, provider: "openrouter", model: "typesafe/jev-1.13" } }, agents);
+	assert.equal(pinned.decision.model, "openrouter/typesafe/jev-1.13", "a pin is provider/model");
+
+	const restored = stateOfSettingsDraft({ ...pinned, maxConcurrentAgents: 2, decision: { ...pinned.decision, enabled: false } }, agents.length, state);
+	assert.equal(restored.maxConcurrentAgents, 2);
+	assert.deepEqual(restored.selections, [{ provider: "anthropic", id: "claude-haiku-4-5" }, { provider: "anthropic", id: "claude-opus-4-5" }]);
+	assert.deepEqual(restored.slotThinking, ["off", undefined]);
+	assert.equal(restored.decision.enabled, false);
+	assert.equal(restored.decision.provider, "openrouter");
+	assert.equal(restored.decision.model, "typesafe/jev-1.13");
+	assert.equal(restored.decision.timeoutMs, 3000, "what the dialog does not edit comes from the previous state");
+	assert.deepEqual(restored.decision.tierRosters, { COMPLEX: "cheap" }, "a tier mapped to a roster that no longer exists is dropped");
+	assert.deepEqual(stateOfSettingsDraft({ ...draft, decision: { ...draft.decision, model: "" } }, agents.length, state).decision.provider, "auto", "an empty pin is auto again");
 });
 
 test("moaPickOf maps the pre-flight result including thinking selections", () => {
@@ -154,6 +179,48 @@ test("moaPickOf maps the pre-flight result including thinking selections", () =>
 	assert.equal(pick.thinkingSelections["openai/gpt-5-mini"], "low");
 	assert.equal(moaPickOf({ mode: "single" }).mode, "single");
 	assert.equal(moaPickOf(undefined), undefined);
+});
+
+test("plan review props carry a MoA plan's proposals and verdicts, or another text's wording", () => {
+	const ref = { provider: "anthropic", id: "claude-opus-4-5" };
+	const moa = planReviewDialogProps("# Plan", {
+		proposers: [ref],
+		synthesizer: ref,
+		proposerPlans: [{ proposerIndex: 2, model: ref, markdown: "## P3" }],
+		verdictsMarkdown: "## Verdicts",
+	}, "my-plan", true);
+	assert.equal(moa.width, DIALOG_WIDTH.planReview);
+	assert.equal(moa.height, DIALOG_HEIGHT.planReview);
+	assert.equal(moa.synthesized, "# Plan");
+	assert.deepEqual(moa.synthesizer, ref);
+	assert.deepEqual(moa.proposerPlans, [{ index: 2, model: ref, markdown: "## P3" }], "proposals keep their proposer slot");
+	assert.equal(moa.verdicts, "## Verdicts");
+	assert.equal(moa.planName, "my-plan");
+	assert.equal(moa.allowChat, true);
+
+	const brief = planReviewDialogProps("# Brief", undefined, undefined, false, { title: "Planning Brief", approve: "Approve & save" });
+	assert.equal(brief.synthesizer, undefined);
+	assert.deepEqual(brief.proposers, []);
+	assert.equal(brief.proposerPlans, undefined);
+	assert.equal(brief.verdicts, undefined, "no sample verdicts stand in for a real review");
+	assert.deepEqual(brief.labels, { title: "Planning Brief", approve: "Approve & save" });
+
+	assert.equal(reviewDecisionOf("approve"), "approve");
+	assert.equal(reviewDecisionOf({ chat: "" }), "chat");
+});
+
+test("cancelDialogAgents maps the live run's rows", () => {
+	const session = {
+		title: "run",
+		run: { agents: [{ label: "a", state: "running" }, { label: "b", state: "cancelling" }, { label: "c", state: "error" }] },
+		overlayOpen: false,
+		getExtras: (index) => (index === 0 ? { activity: "read x", loopCount: 2, contextTokens: 10, contextWindow: 100 } : undefined),
+	};
+	assert.deepEqual(cancelDialogAgents(session), [
+		{ label: "a", state: "working", activity: "read x", loopCount: 2, ctx: 10, ctxWindow: 100 },
+		{ label: "b", state: "working", loopCount: 0 },
+		{ label: "c", state: "error", loopCount: 0 },
+	]);
 });
 
 test("openPromptEditorDialog falls back outside TUI mode", async () => {

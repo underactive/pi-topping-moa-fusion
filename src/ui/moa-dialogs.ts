@@ -1,34 +1,40 @@
 /**
- * Adapters between the extension's hand-written overlay surface and the generated
- * `/moa/*` dialogs (converted from `../opentui-dialogs`).
+ * Adapters between the extension's call sites and the generated `/moa/*` dialogs
+ * (converted from `../opentui-dialogs`).
  *
- * Hand-written. Each `open*` function builds the generated dialog's props from the
- * extension's state and maps its result back into the shape the existing call sites
- * already consume, so a call site can prefer a generated dialog when the terminal
- * fits it and fall back to the older overlay otherwise.
+ * Hand-written. Each `open*` function builds a generated dialog's props from the extension's
+ * state and maps the result back into the shape the call sites consume. The dialogs lay
+ * themselves out in the terminal they are given, down to 80x24, so there is no size check and
+ * no other overlay: `DIALOG_WIDTH` and `DIALOG_HEIGHT` are each dialog's full size, and pi
+ * narrows the overlay on a narrower terminal. The prop builders and result mappers are exported
+ * on their own so tests can check them without a terminal.
  */
-import type { ExtensionContext, Theme } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { AUTO_CLASSIFIER } from "@underactive/pi-topping-primitives/classifier";
 import { getModelCatalogue } from "@underactive/pi-topping-primitives/models";
-import { showOpenTuiDialog } from "@underactive/pi-topping-opentui/host";
-import { createElement } from "react";
-import { CHAT_VALUE, type Conflict, type ConflictAnswer, type ConflictOption } from "../moa/conflicts.ts";
-import type { ModelRef, ThinkingLevel } from "../shared/modelRefs.ts";
-import { DIALOG_MAX_HEIGHT, MOA_CANCEL_DIALOG_SIZE, MOA_CONFLICT_DIALOG_SIZE, MOA_EXTENSION_SELECT_DIALOG_SIZE, MOA_FINDINGS_DIALOG_SIZE, MOA_MODEL_PICKER_DIALOG_SIZE, MOA_OBSERVE_DIALOG_SIZE, MOA_PLAN_REVIEW_DIALOG_SIZE, MOA_PREFLIGHT_DIALOG_SIZE, MOA_PROMPT_DIALOG_SIZE, MOA_ROSTER_DIALOG_SIZE, MOA_SETTINGS_DIALOG_SIZE, MOA_SLOTS_DEBATE_DIALOG_SIZE, MOA_SLOTS_OPINION_DIALOG_SIZE, MOA_TABLE_DIALOG_SIZE, MOA_WORKING_DIALOG_SIZE, type TerminalSize } from "./dialog-fit.ts";
-import { CancelOverlay, ExtensionSelect, WorkingOverlay } from "./generated/moa/overlays.ts";
-import { ModelThinkingPicker, type PickResult } from "./generated/moa/model-picker.ts";
-import { ModelSlots, type SlotPick } from "./generated/moa/pickers.ts";
-import { MoaPreflight, type MoaPick, type Slot } from "./generated/moa/preflight.ts";
-import { PromptEditor } from "./generated/moa/prompt-editor.ts";
-import { MoaTable } from "./generated/moa/progress.ts";
-import { ConflictReview, type ConflictResult } from "./generated/moa/conflict.ts";
-import { FindingsViewer, ObserveOverlay, PlanReview, type ReviewDecision } from "./generated/moa/review.ts";
-import { type DraftRoster, RosterManager } from "./generated/moa/roster.ts";
-import { MoaSettings, type SettingsDraft } from "./generated/moa/settings.ts";
-import { type Level, type Model, type ModelRef as DialogModelRef, refLabel } from "./generated/moa/data.ts";
-import type { CancelSession } from "../runtime/cancelRun.ts";
-import type { ObserveSession } from "./observeOverlay.ts";
-import type { MoaConfig, DecisionConfig } from "../config/settings.ts";
+import { mountOpenTui, showOpenTuiDialog } from "@underactive/pi-topping-opentui/host";
+import { resolveTheme } from "@underactive/pi-topping-opentui/theme";
+import { createElement, useEffect, useState, type ReactNode } from "react";
 import type { PlanRoster } from "../config/rosters.ts";
+import { decisionClassifierSelection, decisionClassifierValue, type DecisionConfig } from "../config/settings.ts";
+import { TIERS, type Tier } from "../decision/tiers.ts";
+import { CHAT_VALUE, type Conflict, type ConflictAnswer, type ConflictOption } from "../moa/conflicts.ts";
+import type { CancelSession } from "../runtime/cancelRun.ts";
+import type { ModelRef, ThinkingLevel } from "../shared/modelRefs.ts";
+import { UI_TICK_MS } from "./chrome.ts";
+import { ConflictReview, type ConflictResult } from "./generated/moa/conflict.ts";
+import { type Level, type Model, refLabel } from "./generated/moa/data.ts";
+import { ModelThinkingPicker, type PickResult } from "./generated/moa/model-picker.ts";
+import { CancelOverlay, ExtensionSelect } from "./generated/moa/overlays.ts";
+import { ModelSlots, type SlotPick } from "./generated/moa/pickers.ts";
+import { MoaPreflight, type MoaPick } from "./generated/moa/preflight.ts";
+import { MoaTable } from "./generated/moa/progress.ts";
+import { PromptEditor } from "./generated/moa/prompt-editor.ts";
+import { FindingsViewer, ObserveOverlay, PlanReview, type ReviewDecision, type ReviewLabels } from "./generated/moa/review.ts";
+import { type DraftRoster, RosterManager } from "./generated/moa/roster.ts";
+import { type ClassifierChoices, MoaSettings, type SettingsDraft } from "./generated/moa/settings.ts";
+import type { ObserveSession } from "./observeOverlay.ts";
+import { BLOCKED_ON_USER } from "./programStatus.ts";
 
 /** A dialog result: `undefined` means it failed, was cancelled, or did not apply. */
 export function reportDialogFailure(ctx: ExtensionContext, what: string, error: unknown): void {
@@ -49,30 +55,130 @@ export function toDialogModels(ctx: ExtensionContext, available: readonly ModelR
 	});
 }
 
-function dialogWidth(size: TerminalSize): number {
-	return size.columns;
+// ── Sizes ────────────────────────────────────────────────────────────────────
+
+/** Each dialog's full width in columns. On a narrower terminal pi narrows the overlay and the dialog fits itself, down to 80. */
+export const DIALOG_WIDTH = {
+	settings: 96,
+	roster: 96,
+	preflight: 96,
+	slots: 96,
+	picker: 96,
+	cancel: 84,
+	observe: 96,
+	select: 84,
+	conflict: 96,
+	planReview: 96,
+	findings: 96,
+	table: 96,
+	prompt: 96,
+} as const;
+
+/** The full height of the dialogs that take one; each shows fewer lines in a shorter terminal, down to 24 rows. */
+export const DIALOG_HEIGHT = {
+	observe: 36,
+	planReview: 36,
+	findings: 36,
+	table: 24,
+	prompt: 36,
+} as const;
+
+/** `maxHeight` for `showOpenTuiDialog`: the dialogs may take every row; they fit themselves inside. */
+export const DIALOG_MAX_HEIGHT = 1;
+
+/** What pi reports the session blocked on while a decision dialog is open: the record the program-status bridge writes too. */
+const WAITING = BLOCKED_ON_USER.message;
+
+/** The picker's level for a model no level was picked for: the host's saved or current level. */
+export type DefaultLevelFor = (ref: ModelRef, levels: ThinkingLevel[]) => ThinkingLevel | undefined;
+
+/** What an empty slot's picker highlights first; never an assignment. */
+export type SlotHighlight = { ref?: ModelRef; thinking?: ThinkingLevel } | undefined;
+
+type Outcome<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
+/**
+ * Show a generated dialog as an overlay that does not report the user as blocked. The cancel
+ * list and the observer open during a run the user is watching, not a decision pi should
+ * report as pending. Otherwise `showOpenTuiDialog`'s mount: the overlay may take every row,
+ * and `useTerminalDimensions` inside it reports the overlay's width and the terminal's rows.
+ */
+async function showOpenTuiOverlay<T>(
+	ctx: ExtensionContext,
+	build: (done: (result: T) => void) => ReactNode,
+	options: { width: number; fallback: T },
+): Promise<T> {
+	if (ctx.mode !== "tui") return options.fallback;
+	const outcome = await ctx.ui.custom<Outcome<T>>(
+		(tui, piTheme, _keybindings, done) => {
+			let settled = false;
+			const settle = (result: Outcome<T>) => {
+				if (settled) return;
+				settled = true;
+				done(result);
+			};
+			const rows = () => {
+				const reported = tui.terminal.rows;
+				return Number.isFinite(reported) && reported > 0 ? Math.floor(reported) : 24;
+			};
+			const mounted = mountOpenTui(build((value) => settle({ ok: true, value })), {
+				width: options.width,
+				height: rows(),
+				theme: resolveTheme(piTheme),
+				fitContent: true,
+				onCommit: () => tui.requestRender(),
+				onExit: () => settle({ ok: true, value: options.fallback }),
+				onError: (error, info) => {
+					if (info.kind === "uncaught") settle({ ok: false, error });
+				},
+			});
+			// The first render is synchronous: a dialog that finished before it was shown is
+			// taken down here, because pi drops such a component without disposing it.
+			if (settled) mounted.unmount();
+			return {
+				render: (width: number) => {
+					mounted.resize(width, rows());
+					return mounted.lines();
+				},
+				handleInput: (data: string) => {
+					try {
+						mounted.input(data);
+					} catch (error) {
+						settle({ ok: false, error });
+					}
+				},
+				invalidate: () => mounted.setTheme(resolveTheme(piTheme)),
+				dispose: () => mounted.unmount(),
+			};
+		},
+		{ overlay: true, overlayOptions: { width: options.width, maxHeight: "100%" } },
+	);
+	if (!outcome.ok) throw outcome.error;
+	return outcome.value;
 }
 
 // ── Prompt editor ────────────────────────────────────────────────────────────
 
-/** Generated prompt editor, matching `showPromptEditor`'s contract. */
+/** Generated prompt editor, matching `showPromptEditor`'s contract. `paths` is what `@name` searches. */
 export async function openPromptEditorDialog(
 	ctx: ExtensionContext,
 	title: string,
 	prefill?: string,
+	paths: readonly string[] = [],
 ): Promise<string | undefined> {
 	try {
 		return await showOpenTuiDialog<string | undefined>(
 			ctx,
 			(done) => createElement(PromptEditor, {
-				width: dialogWidth(MOA_PROMPT_DIALOG_SIZE),
-				height: MOA_PROMPT_DIALOG_SIZE.rows,
+				width: DIALOG_WIDTH.prompt,
+				height: DIALOG_HEIGHT.prompt,
 				title,
 				prefill: prefill ?? "",
+				paths: [...paths],
 				onSubmit: (text: string) => done(text),
 				onCancel: () => done(undefined),
 			}),
-			{ title, width: MOA_PROMPT_DIALOG_SIZE.columns, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
+			{ title: WAITING, width: DIALOG_WIDTH.prompt, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
 		);
 	} catch (error) {
 		reportDialogFailure(ctx, "Prompt editor", error);
@@ -82,7 +188,7 @@ export async function openPromptEditorDialog(
 
 // ── Model picker ─────────────────────────────────────────────────────────────
 
-/** One model + thinking pick, as the hand-written pickers return it. */
+/** One model + thinking pick, as the call sites consume it. */
 export function pickResultOf(result: PickResult): { ref: ModelRef; thinking: ThinkingLevel } | undefined {
 	if (result === "back" || result === undefined) return undefined;
 	return { ref: result.ref, thinking: result.thinking };
@@ -95,19 +201,22 @@ export async function openModelThinkingPickerDialog(
 	title: string,
 	defaultRef?: ModelRef,
 	defaultThinking?: ThinkingLevel,
+	defaultLevelFor?: DefaultLevelFor,
 ): Promise<{ ref: ModelRef; thinking: ThinkingLevel } | undefined> {
 	try {
 		const result = await showOpenTuiDialog<PickResult>(
 			ctx,
 			(done) => createElement(ModelThinkingPicker, {
-				width: dialogWidth(MOA_MODEL_PICKER_DIALOG_SIZE),
+				width: DIALOG_WIDTH.picker,
 				title,
+				hint: "esc keep current",
 				models,
 				...(defaultRef ? { defaultRef } : {}),
 				...(defaultThinking ? { defaultThinking } : {}),
+				...(defaultLevelFor ? { defaultLevelFor } : {}),
 				onDone: done,
 			}),
-			{ title, width: MOA_MODEL_PICKER_DIALOG_SIZE.columns, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
+			{ title: WAITING, width: DIALOG_WIDTH.picker, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
 		);
 		return pickResultOf(result);
 	} catch (error) {
@@ -125,7 +234,8 @@ export interface SlotsOut {
 	rounds?: number;
 }
 
-export function slotsOutOf(result: SlotPick | undefined, rounds?: { value: number; min: number; max: number }): SlotsOut | undefined {
+/** The slot overview's result as the call sites consume it: dense, slot-ordered, each model paired with its own level. */
+export function slotsOutOf(result: SlotPick | undefined): SlotsOut | undefined {
 	if (!result) return undefined;
 	const models: ModelRef[] = [];
 	const thinking: (ThinkingLevel | undefined)[] = [];
@@ -140,26 +250,29 @@ export function slotsOutOf(result: SlotPick | undefined, rounds?: { value: numbe
 	return { models, thinking, thinkingSelections, ...(result.rounds !== undefined ? { rounds: result.rounds } : {}) };
 }
 
-/** Generated slots picker, matching `showOpinionModelPicker`'s contract. */
-export async function openOpinionSlotsDialog(
-	ctx: ExtensionContext,
-	models: Model[],
-	defaults: ({ ref: ModelRef | undefined; thinking: ThinkingLevel | undefined } | undefined)[],
-): Promise<SlotsOut | undefined> {
+export interface SlotsDialogOptions {
+	/** What each empty slot's picker highlights first. */
+	highlights?: readonly SlotHighlight[];
+	defaultLevelFor?: DefaultLevelFor;
+}
+
+/** Generated slots picker, matching `showOpinionModelPicker`'s contract. Every slot starts empty. */
+export async function openOpinionSlotsDialog(ctx: ExtensionContext, models: Model[], options: SlotsDialogOptions = {}): Promise<SlotsOut | undefined> {
 	try {
 		const result = await showOpenTuiDialog<SlotPick | undefined>(
 			ctx,
 			(done) => createElement(ModelSlots, {
-				width: dialogWidth(MOA_SLOTS_OPINION_DIALOG_SIZE),
+				width: DIALOG_WIDTH.slots,
 				models,
 				title: "MF Opinion — choose opinion models",
 				kind: "Opinion",
 				min: 1,
 				max: 5,
-				defaults,
+				...(options.highlights ? { highlights: [...options.highlights] } : {}),
+				...(options.defaultLevelFor ? { defaultLevelFor: options.defaultLevelFor } : {}),
 				onDone: done,
 			}),
-			{ title: "MF Opinion — choose opinion models", width: MOA_SLOTS_OPINION_DIALOG_SIZE.columns, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
+			{ title: WAITING, width: DIALOG_WIDTH.slots, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
 		);
 		return slotsOutOf(result);
 	} catch (error) {
@@ -168,30 +281,31 @@ export async function openOpinionSlotsDialog(
 	}
 }
 
-/** Generated slots picker, matching `showDebateModelPicker`'s contract. */
+/** Generated slots picker, matching `showDebateModelPicker`'s contract. Every slot starts empty. */
 export async function openDebateSlotsDialog(
 	ctx: ExtensionContext,
 	models: Model[],
-	defaults: ({ ref: ModelRef | undefined; thinking: ThinkingLevel | undefined } | undefined)[],
-	rounds: number,
+	rounds: { value: number; min: number; max: number },
+	options: SlotsDialogOptions = {},
 ): Promise<SlotsOut | undefined> {
 	try {
 		const result = await showOpenTuiDialog<SlotPick | undefined>(
 			ctx,
 			(done) => createElement(ModelSlots, {
-				width: dialogWidth(MOA_SLOTS_DEBATE_DIALOG_SIZE),
+				width: DIALOG_WIDTH.slots,
 				models,
 				title: "MF Debate — choose debating models",
 				kind: "Debater",
 				min: 2,
 				max: 5,
-				rounds: { value: rounds, min: 2, max: 6 },
-				defaults,
+				rounds,
+				...(options.highlights ? { highlights: [...options.highlights] } : {}),
+				...(options.defaultLevelFor ? { defaultLevelFor: options.defaultLevelFor } : {}),
 				onDone: done,
 			}),
-			{ title: "MF Debate — choose debating models", width: MOA_SLOTS_DEBATE_DIALOG_SIZE.columns, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
+			{ title: WAITING, width: DIALOG_WIDTH.slots, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
 		);
-		return slotsOutOf(result, { value: rounds, min: 2, max: 6 });
+		return slotsOutOf(result);
 	} catch (error) {
 		reportDialogFailure(ctx, "Debate model picker", error);
 		return undefined;
@@ -226,7 +340,10 @@ export function conflictAnswerOf(answer: ConflictResult["answers"][number]): Con
 	};
 }
 
-/** Generated conflict review, matching `showConflictReview`'s contract. */
+/**
+ * Generated conflict review. Resolves with the user's answers (the auto-reconciled ones the
+ * dialog lists are left to the caller, which already holds them), or undefined on a failure.
+ */
 export async function openConflictReviewDialog(
 	ctx: ExtensionContext,
 	conflicts: readonly Conflict[],
@@ -236,16 +353,16 @@ export async function openConflictReviewDialog(
 		const result = await showOpenTuiDialog<ConflictResult>(
 			ctx,
 			(done) => createElement(ConflictReview, {
-				width: dialogWidth(MOA_CONFLICT_DIALOG_SIZE),
+				width: DIALOG_WIDTH.conflict,
 				conflicts: toDialogConflicts(conflicts),
 				autoReconciled: autoReconciled ? toDialogConflicts(autoReconciled) : [],
 				onDone: done,
 			}),
-			{ title: "Conflict review", width: MOA_CONFLICT_DIALOG_SIZE.columns, maxHeight: DIALOG_MAX_HEIGHT, fallback: { cancelled: true, answers: [] } },
+			{ title: WAITING, width: DIALOG_WIDTH.conflict, maxHeight: DIALOG_MAX_HEIGHT, fallback: { cancelled: true, answers: [] } },
 		);
 		return {
 			cancelled: result.cancelled,
-			answers: new Map(result.answers.map((answer) => [answer.conflictId, conflictAnswerOf(answer)])),
+			answers: new Map(result.answers.filter((answer) => answer.kind !== "auto").map((answer) => [answer.conflictId, conflictAnswerOf(answer)])),
 		};
 	} catch (error) {
 		reportDialogFailure(ctx, "Conflict review", error);
@@ -261,12 +378,12 @@ export async function openFindingsViewerDialog(ctx: ExtensionContext, markdown: 
 		await showOpenTuiDialog<void>(
 			ctx,
 			(done) => createElement(FindingsViewer, {
-				width: dialogWidth(MOA_FINDINGS_DIALOG_SIZE),
-				height: MOA_FINDINGS_DIALOG_SIZE.rows,
+				width: DIALOG_WIDTH.findings,
+				height: DIALOG_HEIGHT.findings,
 				markdown,
 				onClose: () => done(undefined),
 			}),
-			{ title: "Verification findings", width: MOA_FINDINGS_DIALOG_SIZE.columns, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
+			{ title: WAITING, width: DIALOG_WIDTH.findings, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
 		);
 	} catch (error) {
 		reportDialogFailure(ctx, "Verification findings", error);
@@ -285,33 +402,56 @@ export interface PlanReviewInfo {
 /** A plan-review decision in the call sites' shape (`"chat"`, not `{ chat }`). */
 export type DialogReviewDecision = "approve" | "keep" | "edit" | "chat";
 
+/** Wording for a review of something other than a MoA plan: a saved plan, a planning brief. */
+export type PlanReviewDialogLabels = ReviewLabels;
+
+/** The plan review's props: a MoA plan with its proposals and verdicts, or any other text with its own wording. */
+export function planReviewDialogProps(
+	planMarkdown: string,
+	info: PlanReviewInfo | undefined,
+	planName?: string,
+	allowChat = false,
+	labels?: PlanReviewDialogLabels,
+) {
+	return {
+		width: DIALOG_WIDTH.planReview,
+		height: DIALOG_HEIGHT.planReview,
+		...(planName !== undefined ? { planName } : {}),
+		...(info ? { synthesizer: info.synthesizer } : {}),
+		proposers: info?.proposers ?? [],
+		allowChat,
+		synthesized: planMarkdown,
+		...(info?.proposerPlans && info.proposerPlans.length > 0
+			? { proposerPlans: info.proposerPlans.map((p) => ({ index: p.proposerIndex, model: p.model, markdown: p.markdown })) }
+			: {}),
+		...(info?.verdictsMarkdown !== undefined ? { verdicts: info.verdictsMarkdown } : {}),
+		...(labels ? { labels } : {}),
+	};
+}
+
+export function reviewDecisionOf(decision: ReviewDecision): DialogReviewDecision {
+	return decision === "approve" || decision === "keep" || decision === "edit" ? decision : "chat";
+}
+
 /** Generated plan review, matching `showPlanReview`'s contract. */
 export async function openPlanReviewDialog(
 	ctx: ExtensionContext,
 	planMarkdown: string,
-	info: PlanReviewInfo,
+	info: PlanReviewInfo | undefined,
 	planName?: string,
 	allowChat = false,
+	labels?: PlanReviewDialogLabels,
 ): Promise<DialogReviewDecision | undefined> {
 	try {
 		const result = await showOpenTuiDialog<ReviewDecision | undefined>(
 			ctx,
 			(done) => createElement(PlanReview, {
-				width: dialogWidth(MOA_PLAN_REVIEW_DIALOG_SIZE),
-				height: MOA_PLAN_REVIEW_DIALOG_SIZE.rows,
-				...(planName !== undefined ? { planName } : {}),
-				synthesizer: info.synthesizer,
-				proposers: info.proposers,
-				allowChat,
-				synthesized: planMarkdown,
-				...(info.proposerPlans && info.proposerPlans.length > 0 ? { proposerPlans: info.proposerPlans.map((p) => ({ index: p.proposerIndex, model: p.model, markdown: p.markdown })) } : {}),
-				...(info.verdictsMarkdown !== undefined ? { verdicts: info.verdictsMarkdown } : {}),
+				...planReviewDialogProps(planMarkdown, info, planName, allowChat, labels),
 				onDone: (decision: ReviewDecision) => done(decision),
 			}),
-			{ title: planName ?? "Plan review", width: MOA_PLAN_REVIEW_DIALOG_SIZE.columns, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
+			{ title: WAITING, width: DIALOG_WIDTH.planReview, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
 		);
-		if (result === undefined) return undefined;
-		return (result === "approve" || result === "keep" || result === "edit" ? result : "chat") as DialogReviewDecision;
+		return result === undefined ? undefined : reviewDecisionOf(result);
 	} catch (error) {
 		reportDialogFailure(ctx, "Plan review", error);
 		return undefined;
@@ -328,31 +468,77 @@ const CANCEL_STATE_MAP: Record<string, string> = {
 	cancelled: "cancelled",
 };
 
-/** Generated cancel overlay, matching `showCancelOverlay`'s contract. */
-export async function openCancelOverlayDialog(ctx: ExtensionContext, session: CancelSession): Promise<void> {
+export interface CancelDialogAgent {
+	label: string;
+	state: string;
+	activity?: string;
+	loopCount: number;
+	ctx?: number;
+	ctxWindow?: number;
+}
+
+/** The cancel list's rows from the session's live run: label, state, tool activity, loop count and context. */
+export function cancelDialogAgents(session: CancelSession): CancelDialogAgent[] {
 	const run = session.run;
-	const agents = run ? run.agents.map((agent, index) => {
+	if (!run) return [];
+	return run.agents.map((agent, index) => {
 		const extras = session.getExtras?.(index);
 		return {
 			label: agent.label,
 			state: CANCEL_STATE_MAP[agent.state] ?? "working",
 			...(extras?.activity !== undefined ? { activity: extras.activity } : {}),
 			loopCount: extras?.loopCount ?? 0,
-			...(extras?.contextTokens !== undefined ? { ctx: extras.contextTokens, ctxWindow: extras.contextWindow ?? 0 } : {}),
+			...(extras?.contextTokens !== undefined || extras?.contextWindow !== undefined
+				? { ctx: extras.contextTokens ?? 0, ctxWindow: extras.contextWindow ?? 0 }
+				: {}),
 		};
-	}) : [];
+	});
+}
+
+/** Re-renders every tick so a tick, timer or callback never shows stale state; `done` closes the dialog. */
+function useLiveSession(session: { closeOverlay?: () => void }, done: () => void): number {
+	const [tick, setTick] = useState(0);
+	useEffect(() => {
+		const timer = setInterval(() => setTick((n) => n + 1), UI_TICK_MS);
+		const close = () => done();
+		// Orchestrators force-close the overlay before competing UIs through the session bridge.
+		session.closeOverlay = close;
+		return () => {
+			clearInterval(timer);
+			if (session.closeOverlay === close) session.closeOverlay = undefined;
+		};
+	}, [session, done]);
+	return tick;
+}
+
+/**
+ * The cancel list drawn from `session.run` on every tick, so it never shows stale rows and
+ * survives the orchestrator swapping `session.run` between phases while it is open. Enter
+ * cancels the highlighted agent and keeps the list open; Cancel ALL aborts the run and closes.
+ */
+function LiveCancelOverlay({ session, done }: { session: CancelSession; done: () => void }) {
+	useLiveSession(session, done);
+	const run = session.run;
+	return createElement(CancelOverlay, {
+		width: DIALOG_WIDTH.cancel,
+		title: session.title,
+		agents: cancelDialogAgents(session),
+		onCancel: (index: number) => run?.cancel(index),
+		onCancelAll: () => {
+			run?.cancelAll();
+			done();
+		},
+		onClose: done,
+	});
+}
+
+/** Generated cancel overlay, matching `showCancelOverlay`'s contract. Does not report the user as blocked. */
+export async function openCancelOverlayDialog(ctx: ExtensionContext, session: CancelSession): Promise<void> {
 	try {
-		await showOpenTuiDialog<void>(
+		await showOpenTuiOverlay<void>(
 			ctx,
-			(done) => createElement(CancelOverlay, {
-				width: dialogWidth(MOA_CANCEL_DIALOG_SIZE),
-				title: session.title,
-				agents,
-				onCancel: (index: number) => run?.cancel(index),
-				onCancelAll: () => run?.cancelAll(),
-				onClose: () => done(undefined),
-			}),
-			{ title: session.title, width: MOA_CANCEL_DIALOG_SIZE.columns, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
+			(done) => createElement(LiveCancelOverlay, { session, done: () => done(undefined) }),
+			{ width: DIALOG_WIDTH.cancel, fallback: undefined },
 		);
 	} catch (error) {
 		reportDialogFailure(ctx, "Cancel overlay", error);
@@ -361,38 +547,45 @@ export async function openCancelOverlayDialog(ctx: ExtensionContext, session: Ca
 
 // ── Observe overlay ──────────────────────────────────────────────────────────
 
-function messageLines(message: { content?: unknown }): string[] {
-	const content = message.content;
-	if (typeof content === "string") return content.split("\n");
-	if (Array.isArray(content)) return content.flatMap((block) => (block && typeof block === "object" && "text" in block && typeof (block as { text: unknown }).text === "string" ? ((block as { text: string }).text.split("\n")) : []));
-	return [];
+/** One agent in the observer: its transcript already rendered as markdown in `body`. */
+export interface ObserveDialogAgent {
+	label: string;
+	model: string;
+	task: string;
+	state: string;
+	lines: string[];
+	body?: string;
 }
 
-/** Generated observe overlay, matching `showObserveOverlay`'s contract. */
-export async function openObserveOverlayDialog(ctx: ExtensionContext, session: ObserveSession): Promise<void> {
-	const agents = session.agents.map((agent) => ({
-		label: agent.label,
-		model: agent.model,
-		task: agent.task,
-		state: agent.state,
-		lines: [
-			...agent.messages.flatMap(messageLines),
-			...(agent.partial ? messageLines(agent.partial) : []),
-		],
-	}));
+/** The observer drawn from the session on every tick, so the transcript streams while it is open. */
+function LiveObserveOverlay({ session, agentsOf, done }: {
+	session: ObserveSession;
+	agentsOf: (session: ObserveSession) => ObserveDialogAgent[];
+	done: () => void;
+}) {
+	const tick = useLiveSession(session, done);
+	return createElement(ObserveOverlay, {
+		width: DIALOG_WIDTH.observe,
+		height: DIALOG_HEIGHT.observe,
+		title: session.title,
+		phase: session.phase === "synthesizing" ? "synthesizing" : "fan-out",
+		agents: agentsOf(session),
+		spin: tick,
+		onClose: done,
+	});
+}
+
+/** Generated observe overlay, matching `showObserveOverlay`'s contract. Does not report the user as blocked. */
+export async function openObserveOverlayDialog(
+	ctx: ExtensionContext,
+	session: ObserveSession,
+	agentsOf: (session: ObserveSession) => ObserveDialogAgent[],
+): Promise<void> {
 	try {
-		await showOpenTuiDialog<void>(
+		await showOpenTuiOverlay<void>(
 			ctx,
-			(done) => createElement(ObserveOverlay, {
-				width: dialogWidth(MOA_OBSERVE_DIALOG_SIZE),
-				height: MOA_OBSERVE_DIALOG_SIZE.rows,
-				title: session.title,
-				phase: session.phase === "synthesizing" ? "synthesizing" : "fan-out",
-				agents,
-				spin: 0,
-				onClose: () => done(undefined),
-			}),
-			{ title: session.title, width: MOA_OBSERVE_DIALOG_SIZE.columns, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
+			(done) => createElement(LiveObserveOverlay, { session, agentsOf, done: () => done(undefined) }),
+			{ width: DIALOG_WIDTH.observe, fallback: undefined },
 		);
 	} catch (error) {
 		reportDialogFailure(ctx, "Observe overlay", error);
@@ -411,12 +604,12 @@ export async function openExtensionSelectDialog(
 		return await showOpenTuiDialog<string | undefined>(
 			ctx,
 			(done) => createElement(ExtensionSelect, {
-				width: dialogWidth(MOA_EXTENSION_SELECT_DIALOG_SIZE),
+				width: DIALOG_WIDTH.select,
 				title,
 				options,
 				onDone: (choice: string | undefined) => done(choice),
 			}),
-			{ title: title.split("\n")[0] ?? title, width: MOA_EXTENSION_SELECT_DIALOG_SIZE.columns, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
+			{ title: WAITING, width: DIALOG_WIDTH.select, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
 		);
 	} catch (error) {
 		reportDialogFailure(ctx, "Verification decision", error);
@@ -436,6 +629,7 @@ export function toDialogRosters(rosters: readonly PlanRoster[]): DraftRoster[] {
 	}));
 }
 
+/** The saved rosters from the manager's drafts: complete ones only, proposers dense and slot-ordered. */
 export function fromDialogRosters(rosters: readonly DraftRoster[]): PlanRoster[] {
 	return rosters.flatMap((roster) => {
 		const synthesizer = roster.synthesizer ? { ref: roster.synthesizer.ref, thinking: roster.synthesizer.thinking } : undefined;
@@ -453,7 +647,15 @@ export function fromDialogRosters(rosters: readonly DraftRoster[]): PlanRoster[]
 	});
 }
 
+/** A planning subagent's row: its label, the picker title and the guidance under it. */
+export interface SettingsAgentMeta {
+	menuLabel: string;
+	title: string;
+	description: string;
+}
+
 export interface SettingsDialogState {
+	/** One per planning subagent, then the cheap/fast agent. */
 	selections: (ModelRef | undefined)[];
 	slotThinking: (ThinkingLevel | undefined)[];
 	autoResolveConflicts: boolean;
@@ -465,27 +667,44 @@ export interface SettingsDialogState {
 	decision: DecisionConfig;
 }
 
-export function settingsDraftOf(state: SettingsDialogState, agents: number): SettingsDraft {
+/** The dialog's draft from the extension's state. The classifier pin is `provider/model`, or `""` for auto. */
+export function settingsDraftOf(state: SettingsDialogState, agents: readonly SettingsAgentMeta[]): SettingsDraft {
+	const classifier = decisionClassifierValue(state.decision);
 	return {
-		agents: Array.from({ length: agents }, (_, index) => ({
+		agents: agents.map((meta, index) => ({
+			...meta,
 			...(state.selections[index] ? { model: state.selections[index] } : {}),
 			...(state.slotThinking[index] ? { thinking: state.slotThinking[index] } : {}),
 		})),
-		cheap: state.selections[agents] ?? undefined,
+		cheap: state.selections[agents.length] ?? undefined,
 		autoResolveConflicts: state.autoResolveConflicts,
 		useSummaryName: state.useSummaryName,
 		maxConcurrentAgents: state.maxConcurrentAgents,
 		maxVerificationRepairs: state.maxVerificationRepairs,
 		minimalFanoutHeader: state.minimalFanoutHeader,
+		rosters: state.rosters.map((roster) => ({ name: roster.name })),
 		decision: {
 			enabled: state.decision.enabled,
-			model: state.decision.model,
-			tierRosters: state.decision.tierRosters,
+			model: classifier === AUTO_CLASSIFIER ? "" : classifier,
+			tierRosters: { ...state.decision.tierRosters },
 		},
 	};
 }
 
+/** The tier rows as the dialog edited them, keeping only the tiers the extension knows and the rosters that still exist. */
+function tierRostersOf(raw: Partial<Record<string, string>>, rosters: readonly PlanRoster[]): Partial<Record<Tier, string>> {
+	const names = new Set(rosters.map((roster) => roster.name.toLowerCase()));
+	const out: Partial<Record<Tier, string>> = {};
+	for (const tier of TIERS) {
+		const name = raw[tier];
+		if (name && names.has(name.toLowerCase())) out[tier] = name;
+	}
+	return out;
+}
+
+/** The extension's state from a saved draft; what the dialog does not edit comes from `previous`. */
 export function stateOfSettingsDraft(draft: SettingsDraft, agents: number, previous: SettingsDialogState): SettingsDialogState {
+	const classifier = decisionClassifierSelection(draft.decision.model || AUTO_CLASSIFIER);
 	return {
 		selections: [
 			...Array.from({ length: agents }, (_, index) => draft.agents[index]?.model),
@@ -504,29 +723,36 @@ export function stateOfSettingsDraft(draft: SettingsDraft, agents: number, previ
 		decision: {
 			...previous.decision,
 			enabled: draft.decision.enabled,
-			model: draft.decision.model,
-			tierRosters: draft.decision.tierRosters,
+			provider: classifier.provider,
+			model: classifier.model,
+			tierRosters: tierRostersOf(draft.decision.tierRosters, previous.rosters),
 		},
 	};
 }
 
-/** Generated roster manager, matching `showRosterManager`'s contract. */
+/**
+ * Generated roster manager, matching `showRosterManager`'s contract. `onChange` sees the saved
+ * list after every completed save and confirmed delete, so a caller can persist them at once.
+ */
 export async function openRosterManagerDialog(
 	ctx: ExtensionContext,
 	models: Model[],
 	rosters: readonly PlanRoster[],
+	onChange?: (rosters: PlanRoster[]) => void,
+	defaultLevelFor?: DefaultLevelFor,
 ): Promise<PlanRoster[] | undefined> {
 	try {
 		const result = await showOpenTuiDialog<DraftRoster[]>(
 			ctx,
 			(done) => createElement(RosterManager, {
-				width: dialogWidth(MOA_ROSTER_DIALOG_SIZE),
+				width: DIALOG_WIDTH.roster,
 				models,
 				rosters: toDialogRosters(rosters),
-				onChange: () => {},
+				...(defaultLevelFor ? { defaultLevelFor } : {}),
+				onChange: (drafts: DraftRoster[]) => onChange?.(fromDialogRosters(drafts)),
 				onDone: done,
 			}),
-			{ title: "MoA Fusion: Agent rosters", width: MOA_ROSTER_DIALOG_SIZE.columns, maxHeight: DIALOG_MAX_HEIGHT, fallback: [] },
+			{ title: WAITING, width: DIALOG_WIDTH.roster, maxHeight: DIALOG_MAX_HEIGHT, fallback: [] },
 		);
 		return fromDialogRosters(result);
 	} catch (error) {
@@ -535,38 +761,54 @@ export async function openRosterManagerDialog(
 	}
 }
 
-/** Generated settings dialog (with nested roster manager), matching `showMoaSetup`'s visible surface. */
+export interface SettingsDialogHooks {
+	/** The dialog title; the first run says why the dialog opened in place of the plan prompt. */
+	title?: string;
+	/** The roster manager saved or deleted a roster: persist the list at once. */
+	onRostersChanged?: (rosters: PlanRoster[]) => void;
+	defaultLevelFor?: DefaultLevelFor;
+}
+
+/**
+ * Generated settings dialog with the nested roster manager, matching `showMoaSetup`'s visible
+ * surface. The dialog closes around the roster manager and reopens with the draft intact.
+ */
 export async function openMoaSettingsDialog(
 	ctx: ExtensionContext,
 	models: Model[],
 	state: SettingsDialogState,
-	title: string,
+	agents: readonly SettingsAgentMeta[],
+	classifiers: ClassifierChoices,
+	hooks: SettingsDialogHooks = {},
 ): Promise<SettingsDialogState | undefined> {
-	const agents = state.selections.length - 1;
-	const ROSTERS = Symbol("rosters");
 	try {
 		let current = state;
 		for (;;) {
-			const result = await showOpenTuiDialog<SettingsDraft | typeof ROSTERS | undefined>(
+			const result = await showOpenTuiDialog<{ save: SettingsDraft } | { rosters: SettingsDraft } | undefined>(
 				ctx,
 				(done) => createElement(MoaSettings, {
-					width: dialogWidth(MOA_SETTINGS_DIALOG_SIZE),
+					width: DIALOG_WIDTH.settings,
+					...(hooks.title !== undefined ? { title: hooks.title } : {}),
 					models,
 					settings: settingsDraftOf(current, agents),
-					onSave: (draft: SettingsDraft) => done(draft),
+					classifiers,
+					...(hooks.defaultLevelFor ? { defaultLevelFor: hooks.defaultLevelFor } : {}),
+					onSave: (draft: SettingsDraft) => done({ save: draft }),
 					onCancel: () => done(undefined),
-					onRosters: () => done(ROSTERS),
+					onRosters: (draft: SettingsDraft) => done({ rosters: draft }),
 				}),
-				{ title, width: MOA_SETTINGS_DIALOG_SIZE.columns, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
+				{ title: WAITING, width: DIALOG_WIDTH.settings, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
 			);
 			if (result === undefined) return undefined;
-			if (result === ROSTERS) {
-				const nextRosters = await openRosterManagerDialog(ctx, models, current.rosters);
-				if (nextRosters === undefined) return { ...current };
-				current = { ...current, rosters: nextRosters };
+			if ("rosters" in result) {
+				// The draft so far travels around the roster manager, so edits made before the trip survive it.
+				const edited = stateOfSettingsDraft(result.rosters, agents.length, current);
+				const nextRosters = await openRosterManagerDialog(ctx, models, current.rosters, hooks.onRostersChanged, hooks.defaultLevelFor);
+				if (nextRosters === undefined) return undefined;
+				current = { ...edited, rosters: nextRosters, decision: { ...edited.decision, tierRosters: { ...current.decision.tierRosters, ...edited.decision.tierRosters } } };
 				continue;
 			}
-			return stateOfSettingsDraft(result, agents, current);
+			return stateOfSettingsDraft(result.save, agents.length, current);
 		}
 	} catch (error) {
 		reportDialogFailure(ctx, "MoA settings", error);
@@ -576,8 +818,24 @@ export async function openMoaSettingsDialog(
 
 // ── Pre-flight ───────────────────────────────────────────────────────────────
 
-export function moaPickOf(result: MoaPick | undefined): {
-	mode: "single" } | { mode: "moa"; proposers: ModelRef[]; synthesizer: ModelRef; implementer: ModelRef; verifier: ModelRef; proposerThinking: (ThinkingLevel | undefined)[]; synthesizerThinking: ThinkingLevel | undefined; implementerThinking: ThinkingLevel | undefined; verifierThinking: ThinkingLevel | undefined; thinkingSelections: Record<string, ThinkingLevel> } | undefined {
+export type MoaPickOut =
+	| { mode: "single" }
+	| {
+		mode: "moa";
+		proposers: ModelRef[];
+		synthesizer: ModelRef;
+		implementer: ModelRef;
+		verifier: ModelRef;
+		proposerThinking: (ThinkingLevel | undefined)[];
+		synthesizerThinking: ThinkingLevel | undefined;
+		implementerThinking: ThinkingLevel | undefined;
+		verifierThinking: ThinkingLevel | undefined;
+		thinkingSelections: Record<string, ThinkingLevel>;
+	}
+	| undefined;
+
+/** The pre-flight's result as the call sites consume it: dense, slot-ordered proposers, each paired with its own level. */
+export function moaPickOf(result: MoaPick | undefined): MoaPickOut {
 	if (!result) return undefined;
 	if (result.mode === "single") return { mode: "single" };
 	const slots = result.slots;
@@ -613,33 +871,53 @@ export function moaPickOf(result: MoaPick | undefined): {
 	};
 }
 
+/** The rosters the pre-flight can load: the complete ones, in the dialog's shape. */
+export function preflightDialogRosters(rosters: readonly PlanRoster[]) {
+	return rosters
+		.filter((roster) => roster.synthesizer && roster.implementer && roster.verifier)
+		.map((roster) => ({
+			name: roster.name,
+			proposers: roster.proposers.map((slot) => ({ ref: slot.ref, thinking: slot.thinking })),
+			synthesizer: { ref: roster.synthesizer.ref, thinking: roster.synthesizer.thinking },
+			implementer: { ref: roster.implementer.ref, thinking: roster.implementer.thinking },
+			verifier: { ref: roster.verifier.ref, thinking: roster.verifier.thinking },
+		}));
+}
+
+export interface PreflightDialogOptions {
+	/** The note under the title when the decision classifier rated the request. */
+	suggestionNote?: string;
+	/** The roster the classifier's tier mapped to, applied to every slot up front. */
+	suggestedRoster?: string;
+	/** The warning for the assigned proposer models, or undefined when the panel is independent enough. */
+	diversityWarning?: (refs: ModelRef[]) => string | undefined;
+	/** What each empty slot's picker highlights first. */
+	highlights?: readonly SlotHighlight[];
+	defaultLevelFor?: DefaultLevelFor;
+}
+
 /** Generated pre-flight, matching `showMoaModelPicker`'s contract. */
 export async function openMoaPreflightDialog(
 	ctx: ExtensionContext,
 	models: Model[],
 	rosters: readonly PlanRoster[],
-	suggestionNote?: string,
-	suggestedRoster?: string,
-): Promise<ReturnType<typeof moaPickOf>> {
-	const complete = rosters.filter((roster) => roster.synthesizer && roster.implementer && roster.verifier);
+	options: PreflightDialogOptions = {},
+): Promise<MoaPickOut> {
 	try {
 		const result = await showOpenTuiDialog<MoaPick | undefined>(
 			ctx,
 			(done) => createElement(MoaPreflight, {
-				width: dialogWidth(MOA_PREFLIGHT_DIALOG_SIZE),
+				width: DIALOG_WIDTH.preflight,
 				models,
-				rosters: complete.map((roster) => ({
-					name: roster.name,
-					proposers: roster.proposers.map((slot) => ({ ref: slot.ref, thinking: slot.thinking })),
-					synthesizer: { ref: roster.synthesizer!.ref, thinking: roster.synthesizer!.thinking },
-					implementer: { ref: roster.implementer!.ref, thinking: roster.implementer!.thinking },
-					verifier: { ref: roster.verifier!.ref, thinking: roster.verifier!.thinking },
-				})),
-				...(suggestionNote !== undefined ? { suggestionNote } : {}),
-				...(suggestedRoster !== undefined ? { suggestedRoster } : {}),
+				rosters: preflightDialogRosters(rosters),
+				...(options.suggestionNote !== undefined ? { suggestionNote: options.suggestionNote } : {}),
+				...(options.suggestedRoster !== undefined ? { suggestedRoster: options.suggestedRoster } : {}),
+				...(options.diversityWarning ? { diversityWarning: options.diversityWarning } : {}),
+				...(options.highlights ? { highlights: [...options.highlights] } : {}),
+				...(options.defaultLevelFor ? { defaultLevelFor: options.defaultLevelFor } : {}),
 				onDone: done,
 			}),
-			{ title: "MoA pre-flight", width: MOA_PREFLIGHT_DIALOG_SIZE.columns, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
+			{ title: WAITING, width: DIALOG_WIDTH.preflight, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
 		);
 		return moaPickOf(result);
 	} catch (error) {
@@ -659,27 +937,19 @@ export async function openMoaTableDialog(
 	try {
 		await showOpenTuiDialog<void>(
 			ctx,
-			(done) => {
-				const fixture = createElement(MoaTable, {
-					run: run as never,
-					width: dialogWidth(MOA_TABLE_DIALOG_SIZE),
-					planName,
-					height: MOA_TABLE_DIALOG_SIZE.rows,
-					frozen: true,
-				});
-				void done;
-				return fixture;
-			},
-			{ title: planName, width: MOA_TABLE_DIALOG_SIZE.columns, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
+			() => createElement(MoaTable, {
+				run: run as never,
+				width: DIALOG_WIDTH.table,
+				planName,
+				height: DIALOG_HEIGHT.table,
+				frozen: true,
+			}),
+			{ title: planName, width: DIALOG_WIDTH.table, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
 		);
 	} catch (error) {
 		reportDialogFailure(ctx, "MoA table", error);
 	}
 }
 
-// ── Working card (presentational; transient wait semantics stay hand-written) ─
-
-/** The generated working card's size, for thresholds and tests. */
-export const MOA_WORKING_DIALOG_WIDTH = MOA_WORKING_DIALOG_SIZE.columns;
-
-export { WorkingOverlay };
+/** The thinking levels as the generated dialogs type them; the extension's set is the same. */
+export type DialogLevel = Level;

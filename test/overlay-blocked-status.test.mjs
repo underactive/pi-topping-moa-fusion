@@ -17,14 +17,17 @@ if (!process.execArgv.includes("--experimental-transform-types")) {
 // pi 1.5.1+ reports "blocked on the user" for overlays that pass the `blocked`
 // option of `ctx.ui.custom()`. MoA's ProgramStatusBridge reports the same state
 // for the waits it counts. These tests pin that the two write one identical
-// record (so a wait both cover cannot flip between messages) and that every
-// overlay that waits on a decision opts in while progress/read-only ones do not.
+// record (so a wait both cover cannot flip between messages), that every dialog
+// that waits on a decision opts in, and that the progress views do not.
 
 const { BLOCKED_ON_USER, deriveMoaProgramStatus } = await import("../src/ui/programStatus.ts");
-const { PLAN_OVERLAY_OPTIONS, showOverlayPrompt } = await import("../src/ui/menu.ts");
 const { showVerificationFindings } = await import("../src/ui/verificationFindingsOverlay.ts");
 const { showPlanReview } = await import("../src/ui/planReviewOverlay.ts");
 const { showPromptEditor } = await import("../src/ui/promptEditor.ts");
+const { showConflictReview } = await import("../src/ui/conflictOverlay.ts");
+const { showCancelOverlay } = await import("../src/ui/cancelOverlay.ts");
+const { showObserveOverlay } = await import("../src/ui/observeOverlay.ts");
+const { dialogHarness, KEYS } = await import("./helpers/opentui-dialog.mjs");
 
 // The literal is deliberate: it pins what a terminal user sees, independent of
 // the shared constant, and matches the records asserted in program-status.test.mjs.
@@ -46,58 +49,78 @@ for (const [label, activity] of [
 	);
 }
 
-// 2. The shared prompt geometry carries it, and showOverlayPrompt forwards it.
-assert.deepEqual({ ...PLAN_OVERLAY_OPTIONS.blocked }, EXPECTED, "shared overlay options opt in");
-{
-	let seen;
-	await showOverlayPrompt({ ui: { custom: async (_factory, options) => { seen = options; } } }, () => ({ render: () => [], invalidate() {} }));
-	assert.deepEqual({ ...seen.blocked }, EXPECTED, "showOverlayPrompt forwards the blocked option");
-}
-
-// 3. Overlays that wait on the user pass it through the real entry points.
-function captureOptions(run) {
-	const calls = [];
-	const ctx = {
-		mode: "tui",
-		cwd: process.cwd(),
-		ui: { custom: async (_factory, options) => { calls.push(options); return undefined; } },
-	};
-	return run(ctx).then(() => calls);
-}
+// 2. Dialogs that wait on the user pass the record through the real entry points,
+// and may take every row of the terminal (the dialog fits itself inside).
+const conflict = {
+	id: "c1",
+	label: "Storage",
+	prompt: "Choose.",
+	options: [{ value: "a", label: "A (Recommended)", description: "", recommended: true }],
+};
 for (const [name, run] of [
 	["verification findings", (ctx) => showVerificationFindings(ctx, "# findings")],
 	["plan review", (ctx) => showPlanReview(ctx, "# plan", undefined, undefined, false)],
-	["prompt editor (inline)", (ctx) => showPromptEditor(ctx, "Edit", "text")],
+	["prompt editor", (ctx) => showPromptEditor(ctx, "Edit", "text")],
+	["conflict review", (ctx) => showConflictReview(ctx, [conflict])],
 ]) {
-	const calls = await captureOptions(run);
-	// The terminal-size probe may precede the overlay; the last call opens the overlay.
-	assert.ok(calls.length >= 1, `${name} opens at least one custom component`);
-	assert.deepEqual({ ...calls[calls.length - 1].blocked }, EXPECTED, `${name} reports the user as blocked`);
+	const h = dialogHarness();
+	const pending = run(h.ctx);
+	await h.mounted();
+	assert.equal(h.mounts.length, 1, `${name} opens exactly one custom component`);
+	assert.deepEqual({ ...h.options().blocked }, EXPECTED, `${name} reports the user as blocked`);
+	assert.equal(h.options().overlayOptions.maxHeight, "100%", `${name} may take every row`);
+	h.send(KEYS.escape);
+	await pending;
 }
 
-// 4. Coverage guard. Every src/ui file that opens a custom component must opt in
-// via BLOCKED_ON_USER or the shared PLAN_OVERLAY_OPTIONS, unless it is a progress
-// or read-only view that must NOT report the user as blocked. A new overlay that
-// does neither fails here, forcing the decision to be made on purpose.
-const NOT_BLOCKING = new Map([
-	["workingOverlay.ts", "progress view; the work continues without the user"],
-	["observeOverlay.ts", "read-only viewer opened by hotkey during a run"],
-	["cancelOverlay.ts", "cancel affordance shown during a run, not a pending decision"],
-	["dialog-fit.ts", "terminal-size probe; not an overlay"],
-]);
+// 3. The progress views must NOT report the user as blocked: the run continues while
+// they are open, and closing them is not a decision.
+{
+	const run = { agents: [{ label: "test/model", state: "running" }], cancel() {}, cancelAll() {} };
+	const h = dialogHarness();
+	const pending = showCancelOverlay(h.ctx, { title: "MoA fan-out", run, overlayOpen: true });
+	await h.mounted();
+	assert.equal(h.options().blocked, undefined, "the cancel list is an affordance, not a pending decision");
+	assert.equal(h.options().overlay, true);
+	h.send(KEYS.escape);
+	await pending;
+}
+{
+	const h = dialogHarness();
+	const pending = showObserveOverlay(h.ctx, {
+		title: "MoA fan-out",
+		phase: "fanout",
+		agents: [{ label: "Proposer 1", model: "test/model", task: "t", messages: [], state: "working" }],
+		overlayOpen: true,
+	});
+	await h.mounted();
+	assert.equal(h.options().blocked, undefined, "the observer is a read-only viewer opened by hotkey during a run");
+	h.send(KEYS.escape);
+	await pending;
+}
+
+// 4. Coverage guard. Every dialog is mounted by src/ui/moa-dialogs.ts, which decides per
+// dialog whether pi is told the user is blocked. No other hand-written src/ui file may open
+// a custom component, so a new overlay cannot bypass that decision by accident.
 const uiDir = fileURLToPath(new URL("../src/ui/", import.meta.url));
 const callSite = /\bui\.custom\s*[<(]/;
-// Comments and import lines do not count: importing the constant without passing it is no opt-in.
+// Comments and import lines do not count.
 const isComment = /^\s*(\/\/|\/\*|\*|import\s)/;
+const ALLOWED = new Map([
+	["moa-dialogs.ts", "mounts every generated dialog; decision dialogs through showOpenTuiDialog (blocked), the cancel list and observer through showOpenTuiOverlay (not blocked)"],
+	["workingOverlay.ts", "progress view; the work continues without the user"],
+]);
 for (const file of readdirSync(uiDir).filter((name) => name.endsWith(".ts")).sort()) {
 	const code = readFileSync(`${uiDir}${file}`, "utf8").split("\n").filter((line) => !isComment.test(line)).join("\n");
 	if (!callSite.test(code)) continue;
-	const optsIn = /\bBLOCKED_ON_USER\b|\bPLAN_OVERLAY_OPTIONS\b/.test(code);
-	if (NOT_BLOCKING.has(file)) {
-		assert.ok(!/\bBLOCKED_ON_USER\b/.test(code), `${file} (${NOT_BLOCKING.get(file)}) must not report the user as blocked`);
-	} else {
-		assert.ok(optsIn, `${file} opens a custom component but does not pass \`blocked\`; add BLOCKED_ON_USER, or list it in NOT_BLOCKING with a reason`);
-	}
+	assert.ok(ALLOWED.has(file), `${file} opens a custom component outside the adapters; route it through moa-dialogs.ts so the blocked decision is made on purpose`);
+	if (file === "workingOverlay.ts") assert.ok(!/\bBLOCKED_ON_USER\b/.test(code), `${file} (${ALLOWED.get(file)}) must not report the user as blocked`);
+}
+{
+	const adapters = readFileSync(`${uiDir}moa-dialogs.ts`, "utf8");
+	assert.match(adapters, /function LiveCancelOverlay[\s\S]*?showOpenTuiOverlay</, "the cancel list is opened through the non-blocking mount");
+	assert.match(adapters, /function LiveObserveOverlay[\s\S]*?showOpenTuiOverlay</, "the observer is opened through the non-blocking mount");
+	assert.match(adapters, /title: WAITING/, "decision dialogs report the shared waiting record");
 }
 
 console.log("Overlay blocked-status tests passed.");
