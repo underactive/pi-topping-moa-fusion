@@ -190,6 +190,8 @@ Clarification and drafting run in-process on the active session model with no to
 
 On Mac laptops the top row may send brightness/media keys by default. Enable the System Settings option to use the top row as standard function keys if the remaining function-key shortcuts do not work.
 
+The MoA dialogs follow your pi keybindings the way pi's own dialogs do. Lists, pickers and forms use the `tui.select.*` keys for moving, paging, confirming and cancelling; the plan review, findings viewer and observer also jump with `tui.altScreen.top` and `bottom`, alongside plain Home and End; the prompt editor submits, adds lines and opens your external editor with `tui.input.submit`, `tui.input.newLine` and `app.editor.external`. Each dialog's key row names the keys you have bound.
+
 ### Cancelling running subagents
 
 During an MoA fan-out or synthesis, **Esc** opens a cancel overlay. Enter cancels the selected agent — its siblings keep going, and once the fan-out settles you are asked, for each cancelled agent, to select a replacement model or continue without it; **Cancel ALL** (including during a replacement run) aborts the run and reopens the prompt editor prefilled with your original prompt. Each agent's live tool call is highlighted the same way as the Fusion table's ACTIVITY column.
@@ -482,6 +484,7 @@ src/
 └── ui/
     ├── generated/           # Dialogs ported from the ../opentui-dialogs mockups (`npm run port:ui`); do not edit
     ├── moa-dialogs.ts       # Adapters: extension state into each generated dialog's props, its result back
+    ├── dialogKeys.ts        # pi's keybindings for the dialogs: rebound keys in, the key rows' labels out
     ├── chrome.ts            # Shared frame/render primitives for the hand-written widget and working card
     ├── agentStatus.ts
     ├── moaModelPicker.ts

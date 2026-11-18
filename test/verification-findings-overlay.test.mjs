@@ -108,6 +108,38 @@ for (const key of [KEYS.escape, KEYS.ctrlC, KEYS.enter]) {
 	await pending;
 }
 
+// The viewer follows the user's pi keybindings, and its key row names their keys: a rebound
+// close key closes it, rebound top and bottom keys jump beside plain Home and End, and the
+// defaults they replaced do nothing.
+{
+	const h = dialogHarness({
+		rows: 30,
+		keybindings: { "tui.select.cancel": "ctrl+q", "tui.altScreen.top": ["alt+k", "ctrl+home"], "tui.altScreen.bottom": "alt+j" },
+	});
+	const pending = showVerificationFindings(h.ctx, longReport);
+	await h.mounted();
+	// The longer row wraps onto a second line.
+	const legend = h.flat();
+	const option = process.platform === "darwin" ? "option" : "alt";
+	assert.match(legend, /enter\/ctrl\+q close/, "the row shows the user's close key");
+	assert.ok(legend.includes(`home/${option}+k/ctrl+home top`), "top shows Home and every key bound to it");
+	assert.ok(legend.includes(`end/${option}+j bottom`));
+	const top = h.text();
+	h.send("\u001bj"); // alt+j
+	assert.match(h.text(), /END_OF_REPORT_SENTINEL/, "the rebound bottom key jumps to the bottom");
+	const bottom = h.text();
+	h.send("\u001bk"); // alt+k
+	assert.equal(h.text(), top, "the rebound top key jumps to the top");
+	h.send("\u001b[1;5F");
+	assert.equal(h.text(), top, "ctrl+end was moved off bottom, so it does nothing");
+	h.send(KEYS.end);
+	assert.equal(h.text(), bottom, "plain End still jumps");
+	h.send(KEYS.escape, KEYS.ctrlC);
+	assert.match(h.text(), /VERIFICATION FINDINGS/, "Esc and Ctrl+C no longer close it");
+	h.send("\u0011"); // ctrl+q
+	await pending;
+}
+
 // Every rendered row is exactly as wide as pi asked for, at any width down to 80.
 {
 	const h = dialogHarness({ rows: 24, columns: 80 });

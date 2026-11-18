@@ -542,6 +542,30 @@ try {
 		await pending;
 	}
 
+	// ---------------------------------------------------------------------
+	// Journey 8: the pre-flight follows the user's pi keybindings. Rebound move and
+	// confirm keys work, the defaults they replaced do nothing, and the key rows
+	// name the user's keys.
+	// ---------------------------------------------------------------------
+	{
+		const h = harness({ keybindings: { "tui.select.up": "ctrl+p", "tui.select.down": "ctrl+n", "tui.select.confirm": "ctrl+s" } });
+		const { pending } = await begin(h);
+		assert.match(h.flat(), /ctrl\+p\/ctrl\+n move · ctrl\+s select/, "the mode chooser names the rebound keys");
+		h.send(KEYS.enter);
+		assert.doesNotMatch(h.text(), /MOA FUSION PRE-FLIGHT/, "Enter no longer selects");
+		h.send("\u0013"); // ctrl+s
+		assert.match(h.text(), /MOA FUSION PRE-FLIGHT/, "ctrl+s selects");
+		assert.match(h.flat(), /ctrl\+p\/ctrl\+n move · ctrl\+s choose model/);
+		h.send(KEYS.down);
+		assert.match(h.row("Load Roster"), /▸/, "Down no longer moves");
+		h.send("\u000e"); // ctrl+n
+		assert.match(h.row("Proposer 1"), /▸/, "ctrl+n moves down");
+		h.send("\u0010"); // ctrl+p
+		assert.match(h.row("Load Roster"), /▸/, "ctrl+p moves up");
+		h.send(KEYS.escape, KEYS.escape);
+		assert.equal(await pending, undefined);
+	}
+
 	console.log("MoA pre-flight tests passed.");
 } finally {
 	if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;

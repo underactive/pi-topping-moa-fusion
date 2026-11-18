@@ -145,6 +145,20 @@ for (const key of [KEYS.escape, KEYS.ctrlC, "q", "Q"]) {
 	await pending;
 }
 
+// The observer follows a rebound close key, and its key row names it beside its own `q`.
+{
+	const session = makeSession();
+	const h = dialogHarness({ keybindings: { "tui.select.cancel": "ctrl+q" } });
+	const pending = showObserveOverlay(h.ctx, session);
+	await h.mounted();
+	assert.match(h.text(), /enter\/ctrl\+q\/q close/);
+	h.send(KEYS.escape);
+	assert.equal(typeof session.closeOverlay, "function", "Esc no longer closes it");
+	h.send("\u0011"); // ctrl+q
+	await pending;
+	assert.equal(session.closeOverlay, undefined);
+}
+
 // At 80x24 the viewer keeps its footer on screen.
 {
 	const session = makeSession(60);

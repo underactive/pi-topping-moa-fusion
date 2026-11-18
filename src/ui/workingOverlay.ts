@@ -5,7 +5,8 @@
  * mounting). This is not the cancel-run surface: there is no agent table
  * and no subagents to cancel. Esc abandons the wait rather than the flow
  * that is waiting on it — the calling flow owns the overlay's lifetime
- * through a session bridge, mirroring `CancelSession.closeOverlay`.
+ * through a session bridge, mirroring `CancelSession.closeOverlay`. "Esc"
+ * is the user's `tui.select.cancel` keys, which the hint names.
  */
 
 import type { ExtensionContext, Theme, ThemeColor } from "@earendil-works/pi-coding-agent";
@@ -14,6 +15,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { shimmerString, type AnsiTheme } from "@underactive/pi-topping-primitives/activity-tui";
 import { formatElapsed } from "./agentStatus.ts";
 import { BRAILLE_SPINNER_FRAMES, ROUNDED_SINGLE_BOX, UI_TICK_MS, createFrame } from "./chrome.ts";
+import { dialogKeybindings, keyLabels, SELECT_KEYS, type DialogKeybindings } from "./dialogKeys.ts";
 
 const OVERLAY_MARGIN = 1;
 /** Grace before mounting: work that settles inside this never flashes a card. */
@@ -60,7 +62,7 @@ export async function showWorkingOverlay(
 ): Promise<void> {
 	if (ctx.mode !== "tui") return;
 	await ctx.ui.custom<void>(
-		(tui, theme, _keybindings, done) => new WorkingOverlayComponent(tui, theme, options, session, done),
+		(tui, theme, keybindings, done) => new WorkingOverlayComponent(tui, theme, options, session, done, dialogKeybindings(keybindings)),
 		{
 			overlay: true,
 			overlayOptions: {
@@ -174,6 +176,8 @@ class WorkingOverlayComponent implements Component {
 	private readonly options: WorkingOverlayRenderOptions;
 	private readonly session: WorkingOverlaySession;
 	private readonly done: (value: void) => void;
+	/** pi's keybindings; a stand-in without them leaves the card on Esc. */
+	private readonly keybindings: DialogKeybindings | undefined;
 	private readonly startedAt: number;
 	private readonly timer: ReturnType<typeof setInterval>;
 	private spinFrame = 0;
@@ -185,12 +189,14 @@ class WorkingOverlayComponent implements Component {
 		options: WorkingOverlayRenderOptions,
 		session: WorkingOverlaySession,
 		done: (value: void) => void,
+		keybindings?: DialogKeybindings,
 	) {
 		this.tui = tui;
 		this.theme = theme;
 		this.options = options;
 		this.session = session;
 		this.done = done;
+		this.keybindings = keybindings;
 		this.startedAt = Date.now();
 		this.timer = setInterval(() => {
 			this.spinFrame = (this.spinFrame + 1) % BRAILLE_SPINNER_FRAMES.length;
@@ -217,7 +223,7 @@ class WorkingOverlayComponent implements Component {
 		// can land on this freshly mounted overlay a tick later. Only a press
 		// may skip. Same bug class as test/cancel-overlay-escape-release.test.mjs.
 		if (isKeyRelease(data)) return;
-		if (matchesKey(data, Key.escape)) {
+		if (this.keybindings ? this.keybindings.matches(data, "tui.select.cancel") : matchesKey(data, Key.escape)) {
 			if (this.options.onSkip) {
 				this.options.onSkip();
 				this.finish();
@@ -250,10 +256,18 @@ class WorkingOverlayComponent implements Component {
 			: th.fg("dim", this.options.detail);
 		const detailRow = frame.row(`${spin} ${detailText}`);
 
-		const hint = this.options.hint ?? (this.options.onSkip ? "esc skip" : "please wait");
+		const hint = this.boundHint(this.options.hint ?? (this.options.onSkip ? "esc skip" : "please wait"));
 		const hintRow = frame.row(th.fg("dim", hint));
 
 		return [frame.top(), titleRow, frame.separator(), detailRow, frame.separator(), hintRow, frame.bottom()];
+	}
+
+	/** `hint` naming the user's cancel keys for its leading `esc`; with none bound there is no skip to offer. */
+	private boundHint(hint: string): string {
+		if (!this.keybindings || !/^esc\b/.test(hint)) return hint;
+		const cancel = keyLabels(this.keybindings, SELECT_KEYS).cancel;
+		if (cancel === undefined) return hint;
+		return cancel === "" ? "please wait" : hint.replace(/^esc\b/, cancel);
 	}
 
 	invalidate(): void {}

@@ -132,6 +132,19 @@ assert.equal(await showPlanReview({ mode: "rpc", ui: { custom: () => { throw new
 	}
 }
 
+// The review follows a rebound confirm key: it approves, plain Enter does not, and the key row
+// names it beside the review's own `a`. The review's letter keys are its own and keep working.
+{
+	const h = dialogHarness({ keybindings: { "tui.select.confirm": "ctrl+s" } });
+	const pending = showPlanReview(h.ctx, "# Plan\n\nSome content.");
+	await h.mounted();
+	assert.match(h.text(), /a\/ctrl\+s approve/);
+	h.send(KEYS.enter);
+	assert.match(h.text(), /PROPOSED PLAN/, "Enter no longer approves");
+	h.send("\u0013"); // ctrl+s
+	assert.equal(await pending, "approve");
+}
+
 // A planning brief uses its own wording: the title, the header, and the buttons.
 {
 	const labels = { title: "Planning Brief", header: "The drafted brief.", approveHint: "approve & save", keepHint: "close", chatHint: "revise" };

@@ -152,6 +152,38 @@ function makeCtx(onFactory) {
 	assert.equal(capturedSignal.aborted, true);
 }
 
+// 6b. The card follows the user's cancel keys: a rebound key skips and the hint names it, Esc no
+// longer skips; with cancel unbound there is no skip to offer.
+{
+	const { piKeybindings } = await import("./helpers/opentui-dialog.mjs");
+	const mountWith = (userBindings, hint) => {
+		let component;
+		const ctx = {
+			mode: "tui",
+			ui: { custom: (factory) => new Promise((resolve) => { component = factory(fakeTui, theme, piKeybindings(userBindings), (value) => resolve(value)); }) },
+		};
+		const result = withWorkingOverlay(ctx, { title: "Naming the plan", detail: "summarizing", hint, skip: () => "skipped-value" }, () => new Promise(() => {}));
+		return { result, component: () => component };
+	};
+
+	const rebound = mountWith({ "tui.select.cancel": "ctrl+q" }, "esc skip naming · a name from your prompt is used instead");
+	await waitFor(() => rebound.component() !== undefined);
+	const lines = rebound.component().render(80);
+	assert.ok(lines.some((line) => line.includes("ctrl+q skip naming · a name from your prompt is used instead")), "the hint names the rebound key");
+	let settled = false;
+	rebound.result.then(() => { settled = true; });
+	rebound.component().handleInput(ESC);
+	await sleep(20);
+	assert.equal(settled, false, "Esc no longer skips");
+	rebound.component().handleInput("\u0011"); // ctrl+q
+	assert.equal(await rebound.result, "skipped-value", "ctrl+q skips");
+
+	const unbound = mountWith({ "tui.select.cancel": [] }, "esc skip naming");
+	await waitFor(() => unbound.component() !== undefined);
+	assert.ok(unbound.component().render(80).some((line) => line.includes("please wait")), "no cancel key: the card only asks to wait");
+	unbound.component().dispose();
+}
+
 // 7. Outside TUI mode, the overlay never mounts and the task's own value is returned.
 {
 	let customCalls = 0;

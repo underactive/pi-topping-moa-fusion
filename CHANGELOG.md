@@ -20,13 +20,14 @@
 - Updated all four pi development dependencies from 1.5.0 to 1.5.2.
 - Pin `@underactive/pi-topping-primitives` to `0.13.0` (was `^0.12.1`). 0.13.0 reports the title of an open `showMenu` or `showClassifierPicker` overlay as an OSC 7501 question-blocked status, and extends the primitives repo's own loader-probe script. No export this extension imports was removed, renamed or changed, and typecheck and the full test suite pass against 0.13.0.
 - Overlays that wait on a decision (plan review, verification findings, conflict review, the setup, roster, and model pickers, and the prompt editor) now pass pi 1.5.1's `blocked` option, so pi reports the terminal as blocked on the user while they are open, including inside an agent turn, where pi otherwise reports Working. It is the same record the program-status bridge already writes for its own waits, so the two cannot disagree; hosts older than 1.5.1 ignore the option and the bridge reports alone, as before. Progress, observe, and cancel overlays are unchanged.
-- The verification findings viewer uses fixed keys like the other generated dialogs and no longer reads pi's keybindings: Esc, Ctrl+C or Enter closes it, and Home/End or Ctrl+Home/Ctrl+End jump to either end. A remapped `tui.select.cancel` or `tui.altScreen.top`/`bottom` does not apply there, and its key row always shows these keys.
+- Every MoA dialog follows your pi keybindings, not just the verification findings viewer. The settings, roster manager, pre-flight, model and slot pickers, conflict review, cancel list and verification decision use `tui.select.up`, `down`, `pageUp`, `pageDown`, `confirm` and `cancel`. The plan review, findings viewer and observer add `tui.altScreen.top` and `bottom`, with plain Home and End still jumping beside them. The prompt editor uses `tui.select.cancel`, `tui.input.submit`, `tui.input.newLine` and `app.editor.external`, so Ctrl+J adds a line there, and the working card skips on `tui.select.cancel`. A default key you have moved off its action no longer does it, as in pi's own dialogs. Key rows name your keys and leave out an action you have unbound. The prompt editor's editing keys (`tui.editor.*`) are not followed, and hint text that mentions a key by name still uses the default key.
 
 ### Fixed
 
 - Verification no longer races outstanding asynchronous delegated subagents; a settled implementation waits for their completion notice, while `/mf-plan-verify` can explicitly override that deferral.
 - Cancel and tool-stop skips now explain why verification did not start when both an implementation handoff and verifier are configured; cases without a handoff remain silent.
 - Repair kickoffs use follow-up delivery when another turn is already running, instead of attempting to start a concurrent turn.
+- The verification findings popup builds its key hints from the keybindings and theme pi passes to the overlay, instead of pi's module-global `keyHint`, which can belong to a different copy of the pi packages and show default keys instead of the user's bindings. Actions the user has unbound are omitted from the hint row.
 
 ## [0.6.0]
 

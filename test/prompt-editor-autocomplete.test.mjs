@@ -91,6 +91,38 @@ try {
 		assert.equal(await pending, "submit this", "Enter submits editor text");
 	}
 
+	// Shift+Enter and Ctrl+J (pi's default newline keys) add a line rather than submit.
+	{
+		const { h, pending } = await mount();
+		h.send("one", "\u001b[13;2u", "two", "\n", "three", KEYS.enter);
+		assert.equal(await pending, "one\ntwo\nthree");
+	}
+
+	// The editor follows rebound submit, newline and cancel keys, and its key row names them.
+	{
+		const h = dialogHarness({
+			cwd: fixture,
+			keybindings: { "tui.input.submit": "ctrl+s", "tui.input.newLine": ["enter", "shift+enter"], "tui.select.cancel": "ctrl+q" },
+		});
+		const pending = showPromptEditor(h.ctx, "Prompt");
+		await h.mounted();
+		const legend = h.flat();
+		assert.match(legend, /ctrl\+s submit/);
+		assert.match(legend, /enter\/shift\+enter newline/);
+		assert.match(legend, /ctrl\+q cancel/);
+		h.send("first", KEYS.enter, "second");
+		h.send(KEYS.escape);
+		assert.match(h.text(), /second/, "Esc no longer cancels");
+		h.send("\u0013"); // ctrl+s
+		assert.equal(await pending, "first\nsecond", "Enter added a line and ctrl+s submitted");
+
+		const again = dialogHarness({ cwd: fixture, keybindings: { "tui.select.cancel": "ctrl+q" } });
+		const cancelled = showPromptEditor(again.ctx, "Prompt");
+		await again.mounted();
+		again.send("draft", "\u0011"); // ctrl+q
+		assert.equal(await cancelled, undefined, "ctrl+q cancels");
+	}
+
 	// At 80x24 the editor keeps its buttons and legend on screen.
 	{
 		const h = dialogHarness({ cwd: fixture, rows: 24, columns: 80 });

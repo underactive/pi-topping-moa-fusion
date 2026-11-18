@@ -6,13 +6,14 @@
  * state and maps the result back into the shape the call sites consume. The dialogs lay
  * themselves out in the terminal they are given, down to 80x24, so there is no size check and
  * no other overlay: `DIALOG_WIDTH` and `DIALOG_HEIGHT` are each dialog's full size, and pi
- * narrows the overlay on a narrower terminal. The prop builders and result mappers are exported
- * on their own so tests can check them without a terminal.
+ * narrows the overlay on a narrower terminal. Every dialog follows pi's keybindings for its kind
+ * (`./dialogKeys.ts`). The prop builders and result mappers are exported on their own so tests
+ * can check them without a terminal.
  */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { AUTO_CLASSIFIER } from "@underactive/pi-topping-primitives/classifier";
 import { getModelCatalogue } from "@underactive/pi-topping-primitives/models";
-import { mountOpenTui, showOpenTuiDialog } from "@underactive/pi-topping-opentui/host";
+import { mountOpenTui, showOpenTuiDialog, type OpenTuiDialogOptions } from "@underactive/pi-topping-opentui/host";
 import { resolveTheme } from "@underactive/pi-topping-opentui/theme";
 import { createElement, useEffect, useState, type ReactNode } from "react";
 import type { PlanRoster } from "../config/rosters.ts";
@@ -22,6 +23,16 @@ import { CHAT_VALUE, type Conflict, type ConflictAnswer, type ConflictOption } f
 import type { CancelSession } from "../runtime/cancelRun.ts";
 import type { ModelRef, ThinkingLevel } from "../shared/modelRefs.ts";
 import { UI_TICK_MS } from "./chrome.ts";
+import {
+	dialogKeybindings,
+	EDITOR_KEYS,
+	followKeybindings,
+	SELECT_KEYS,
+	VIEWER_KEYS,
+	withKeyLabels,
+	type DialogKeybindings,
+	type DialogKeys,
+} from "./dialogKeys.ts";
 import { ConflictReview, type ConflictResult } from "./generated/moa/conflict.ts";
 import { type Level, type Model, refLabel } from "./generated/moa/data.ts";
 import { ModelThinkingPicker, type PickResult } from "./generated/moa/model-picker.ts";
@@ -98,19 +109,47 @@ export type SlotHighlight = { ref?: ModelRef; thinking?: ThinkingLevel } | undef
 type Outcome<T> = { ok: true; value: T } | { ok: false; error: unknown };
 
 /**
+ * `showOpenTuiDialog`, the dialog following pi's keybindings for `keys`. pi hands an overlay
+ * its keybindings when it mounts it, and `build` runs inside that mount, so both the input
+ * translation and the key rows' labels come from the user's bindings.
+ */
+function showDialog<T>(
+	ctx: ExtensionContext,
+	keys: DialogKeys,
+	build: (done: (result: T) => void) => ReactNode,
+	options: OpenTuiDialogOptions<T>,
+): Promise<T> {
+	let keybindings: DialogKeybindings | undefined;
+	const custom: ExtensionContext["ui"]["custom"] = (factory, customOptions) => ctx.ui.custom(
+		(tui, theme, piKeybindings, done) => {
+			keybindings = dialogKeybindings(piKeybindings);
+			const component = factory(tui, theme, piKeybindings, done);
+			return component instanceof Promise
+				? component.then((ready) => followKeybindings(ready, keybindings, keys))
+				: followKeybindings(component, keybindings, keys);
+		},
+		customOptions,
+	);
+	return showOpenTuiDialog<T>({ mode: ctx.mode, ui: { custom } }, (done) => withKeyLabels(build(done), keybindings, keys), options);
+}
+
+/**
  * Show a generated dialog as an overlay that does not report the user as blocked. The cancel
  * list and the observer open during a run the user is watching, not a decision pi should
  * report as pending. Otherwise `showOpenTuiDialog`'s mount: the overlay may take every row,
- * and `useTerminalDimensions` inside it reports the overlay's width and the terminal's rows.
+ * `useTerminalDimensions` inside it reports the overlay's width and the terminal's rows, and
+ * the dialog follows pi's keybindings for `keys`.
  */
 async function showOpenTuiOverlay<T>(
 	ctx: ExtensionContext,
+	keys: DialogKeys,
 	build: (done: (result: T) => void) => ReactNode,
 	options: { width: number; fallback: T },
 ): Promise<T> {
 	if (ctx.mode !== "tui") return options.fallback;
 	const outcome = await ctx.ui.custom<Outcome<T>>(
-		(tui, piTheme, _keybindings, done) => {
+		(tui, piTheme, piKeybindings, done) => {
+			const keybindings = dialogKeybindings(piKeybindings);
 			let settled = false;
 			const settle = (result: Outcome<T>) => {
 				if (settled) return;
@@ -121,7 +160,7 @@ async function showOpenTuiOverlay<T>(
 				const reported = tui.terminal.rows;
 				return Number.isFinite(reported) && reported > 0 ? Math.floor(reported) : 24;
 			};
-			const mounted = mountOpenTui(build((value) => settle({ ok: true, value })), {
+			const mounted = mountOpenTui(withKeyLabels(build((value) => settle({ ok: true, value })), keybindings, keys), {
 				width: options.width,
 				height: rows(),
 				theme: resolveTheme(piTheme),
@@ -135,7 +174,7 @@ async function showOpenTuiOverlay<T>(
 			// The first render is synchronous: a dialog that finished before it was shown is
 			// taken down here, because pi drops such a component without disposing it.
 			if (settled) mounted.unmount();
-			return {
+			return followKeybindings({
 				render: (width: number) => {
 					mounted.resize(width, rows());
 					return mounted.lines();
@@ -149,7 +188,7 @@ async function showOpenTuiOverlay<T>(
 				},
 				invalidate: () => mounted.setTheme(resolveTheme(piTheme)),
 				dispose: () => mounted.unmount(),
-			};
+			}, keybindings, keys);
 		},
 		{ overlay: true, overlayOptions: { width: options.width, maxHeight: "100%" } },
 	);
@@ -167,8 +206,9 @@ export async function openPromptEditorDialog(
 	paths: readonly string[] = [],
 ): Promise<string | undefined> {
 	try {
-		return await showOpenTuiDialog<string | undefined>(
+		return await showDialog<string | undefined>(
 			ctx,
+			EDITOR_KEYS,
 			(done) => createElement(PromptEditor, {
 				width: DIALOG_WIDTH.prompt,
 				height: DIALOG_HEIGHT.prompt,
@@ -204,8 +244,9 @@ export async function openModelThinkingPickerDialog(
 	defaultLevelFor?: DefaultLevelFor,
 ): Promise<{ ref: ModelRef; thinking: ThinkingLevel } | undefined> {
 	try {
-		const result = await showOpenTuiDialog<PickResult>(
+		const result = await showDialog<PickResult>(
 			ctx,
+			SELECT_KEYS,
 			(done) => createElement(ModelThinkingPicker, {
 				width: DIALOG_WIDTH.picker,
 				title,
@@ -259,8 +300,9 @@ export interface SlotsDialogOptions {
 /** Generated slots picker, matching `showOpinionModelPicker`'s contract. Every slot starts empty. */
 export async function openOpinionSlotsDialog(ctx: ExtensionContext, models: Model[], options: SlotsDialogOptions = {}): Promise<SlotsOut | undefined> {
 	try {
-		const result = await showOpenTuiDialog<SlotPick | undefined>(
+		const result = await showDialog<SlotPick | undefined>(
 			ctx,
+			SELECT_KEYS,
 			(done) => createElement(ModelSlots, {
 				width: DIALOG_WIDTH.slots,
 				models,
@@ -289,8 +331,9 @@ export async function openDebateSlotsDialog(
 	options: SlotsDialogOptions = {},
 ): Promise<SlotsOut | undefined> {
 	try {
-		const result = await showOpenTuiDialog<SlotPick | undefined>(
+		const result = await showDialog<SlotPick | undefined>(
 			ctx,
+			SELECT_KEYS,
 			(done) => createElement(ModelSlots, {
 				width: DIALOG_WIDTH.slots,
 				models,
@@ -350,8 +393,9 @@ export async function openConflictReviewDialog(
 	autoReconciled?: readonly Conflict[],
 ): Promise<{ cancelled: boolean; answers: Map<string, ConflictAnswer> } | undefined> {
 	try {
-		const result = await showOpenTuiDialog<ConflictResult>(
+		const result = await showDialog<ConflictResult>(
 			ctx,
+			SELECT_KEYS,
 			(done) => createElement(ConflictReview, {
 				width: DIALOG_WIDTH.conflict,
 				conflicts: toDialogConflicts(conflicts),
@@ -375,8 +419,9 @@ export async function openConflictReviewDialog(
 /** Generated findings viewer, matching `showVerificationFindings`'s contract. */
 export async function openFindingsViewerDialog(ctx: ExtensionContext, markdown: string): Promise<void> {
 	try {
-		await showOpenTuiDialog<void>(
+		await showDialog<void>(
 			ctx,
+			VIEWER_KEYS,
 			(done) => createElement(FindingsViewer, {
 				width: DIALOG_WIDTH.findings,
 				height: DIALOG_HEIGHT.findings,
@@ -443,8 +488,9 @@ export async function openPlanReviewDialog(
 	labels?: PlanReviewDialogLabels,
 ): Promise<DialogReviewDecision | undefined> {
 	try {
-		const result = await showOpenTuiDialog<ReviewDecision | undefined>(
+		const result = await showDialog<ReviewDecision | undefined>(
 			ctx,
+			VIEWER_KEYS,
 			(done) => createElement(PlanReview, {
 				...planReviewDialogProps(planMarkdown, info, planName, allowChat, labels),
 				onDone: (decision: ReviewDecision) => done(decision),
@@ -537,6 +583,7 @@ export async function openCancelOverlayDialog(ctx: ExtensionContext, session: Ca
 	try {
 		await showOpenTuiOverlay<void>(
 			ctx,
+			SELECT_KEYS,
 			(done) => createElement(LiveCancelOverlay, { session, done: () => done(undefined) }),
 			{ width: DIALOG_WIDTH.cancel, fallback: undefined },
 		);
@@ -584,6 +631,7 @@ export async function openObserveOverlayDialog(
 	try {
 		await showOpenTuiOverlay<void>(
 			ctx,
+			VIEWER_KEYS,
 			(done) => createElement(LiveObserveOverlay, { session, agentsOf, done: () => done(undefined) }),
 			{ width: DIALOG_WIDTH.observe, fallback: undefined },
 		);
@@ -601,8 +649,9 @@ export async function openExtensionSelectDialog(
 	options: string[],
 ): Promise<string | undefined> {
 	try {
-		return await showOpenTuiDialog<string | undefined>(
+		return await showDialog<string | undefined>(
 			ctx,
+			SELECT_KEYS,
 			(done) => createElement(ExtensionSelect, {
 				width: DIALOG_WIDTH.select,
 				title,
@@ -742,8 +791,9 @@ export async function openRosterManagerDialog(
 	defaultLevelFor?: DefaultLevelFor,
 ): Promise<PlanRoster[] | undefined> {
 	try {
-		const result = await showOpenTuiDialog<DraftRoster[]>(
+		const result = await showDialog<DraftRoster[]>(
 			ctx,
+			SELECT_KEYS,
 			(done) => createElement(RosterManager, {
 				width: DIALOG_WIDTH.roster,
 				models,
@@ -784,8 +834,9 @@ export async function openMoaSettingsDialog(
 	try {
 		let current = state;
 		for (;;) {
-			const result = await showOpenTuiDialog<{ save: SettingsDraft } | { rosters: SettingsDraft } | undefined>(
+			const result = await showDialog<{ save: SettingsDraft } | { rosters: SettingsDraft } | undefined>(
 				ctx,
+				SELECT_KEYS,
 				(done) => createElement(MoaSettings, {
 					width: DIALOG_WIDTH.settings,
 					...(hooks.title !== undefined ? { title: hooks.title } : {}),
@@ -904,8 +955,9 @@ export async function openMoaPreflightDialog(
 	options: PreflightDialogOptions = {},
 ): Promise<MoaPickOut> {
 	try {
-		const result = await showOpenTuiDialog<MoaPick | undefined>(
+		const result = await showDialog<MoaPick | undefined>(
 			ctx,
+			SELECT_KEYS,
 			(done) => createElement(MoaPreflight, {
 				width: DIALOG_WIDTH.preflight,
 				models,
@@ -935,8 +987,9 @@ export async function openMoaTableDialog(
 	run: { rows: unknown[]; spin: number; previewVisible: boolean; phaseModels: Record<string, unknown>; activePhase?: string },
 ): Promise<void> {
 	try {
-		await showOpenTuiDialog<void>(
+		await showDialog<void>(
 			ctx,
+			SELECT_KEYS,
 			() => createElement(MoaTable, {
 				run: run as never,
 				width: DIALOG_WIDTH.table,

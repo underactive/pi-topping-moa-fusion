@@ -2,7 +2,18 @@
 // hands the test the component, so a test drives the real dialog: send keys, read the frame,
 // await the result. The dialogs are React trees mounted by @underactive/pi-topping-opentui,
 // which commits every key before `input()` returns, so a frame read after `send` is current.
-import { stripTerminalSequences } from "@earendil-works/pi-tui";
+import { KeybindingsManager, stripTerminalSequences, TUI_KEYBINDINGS } from "@earendil-works/pi-tui";
+
+/**
+ * pi's keybindings with `userBindings` over the defaults, as pi hands them to an overlay: pi-tui's,
+ * and the one app binding the dialogs follow (pi-coding-agent's manager adds the rest).
+ */
+export function piKeybindings(userBindings = {}) {
+	return new KeybindingsManager(
+		{ ...TUI_KEYBINDINGS, "app.editor.external": { defaultKeys: "ctrl+g", description: "Open external editor" } },
+		userBindings,
+	);
+}
 
 export const KEYS = {
 	enter: "\r",
@@ -53,9 +64,11 @@ function armWatchdog(frame) {
 /**
  * Build the harness. `ctx` is what a `show*` function takes; after calling one, `await mounted()`
  * (the dialog is on screen), then `send` keys and read `text()`. Each `ui.custom` call is one
- * dialog; `mounts` records them in order with the options pi was given.
+ * dialog; `mounts` records them in order with the options pi was given. `keybindings` are the
+ * user's bindings over pi's defaults, handed to every dialog the way pi does.
  */
-export function dialogHarness({ rows = 40, columns = 120, mode = "tui", cwd = process.cwd(), ...ctxExtra } = {}) {
+export function dialogHarness({ rows = 40, columns = 120, mode = "tui", cwd = process.cwd(), keybindings = {}, ...ctxExtra } = {}) {
+	const bindings = piKeybindings(keybindings);
 	const tui = { requestRender() {}, terminal: { rows, columns } };
 	const notifications = [];
 	const mounts = [];
@@ -67,7 +80,7 @@ export function dialogHarness({ rows = 40, columns = 120, mode = "tui", cwd = pr
 			let closed = false;
 			let disarm = () => {};
 			let mine;
-			const component = factory(tui, PI_THEME, { matches: () => false }, (value) => {
+			const component = factory(tui, PI_THEME, bindings, (value) => {
 				closed = true;
 				disarm();
 				// Like pi: a dialog that finished before the factory returned is dropped, not disposed.

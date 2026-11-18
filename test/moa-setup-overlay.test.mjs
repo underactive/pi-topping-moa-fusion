@@ -277,6 +277,29 @@ try {
 		assert.equal(loadMoaConfig().maxConcurrentAgents, 3);
 	}
 
+	// The settings follow the user's pi keybindings: rebound cancel and move keys work, the
+	// defaults they replaced do nothing, and the key row names the user's keys.
+	{
+		const h = dialogHarness({
+			model: models[1],
+			modelRegistry: registry,
+			keybindings: { "tui.select.cancel": "ctrl+q", "tui.select.down": "ctrl+n" },
+		});
+		const pending = showMoaSetup(h.ctx, "medium");
+		await h.mounted();
+		const legend = h.row("↑/ctrl+n move");
+		assert.match(legend, /ctrl\+q cancel/, "the key row names the rebound cancel key");
+		assert.doesNotMatch(legend, /\besc\b/);
+		h.send(KEYS.down);
+		assert.match(h.row("explore agent"), /▸/, "Down is no longer a move key");
+		h.send("\u000e"); // ctrl+n
+		assert.match(h.row("cheap/fast agent"), /▸/, "ctrl+n moves down");
+		h.send(KEYS.escape, KEYS.ctrlC);
+		assert.match(h.text(), /MOA FUSION SETTINGS/, "Esc and Ctrl+C no longer cancel");
+		h.send("\u0011"); // ctrl+q
+		assert.equal(await pending, false, "ctrl+q cancels");
+	}
+
 	// Non-interactive callers must decline rather than block.
 	assert.equal(await showMoaSetup({ ...harness().ctx, mode: "json" }, "medium"), false);
 } finally {
