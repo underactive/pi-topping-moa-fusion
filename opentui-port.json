@@ -44,6 +44,8 @@
     "moa-plan-review",
     "moa-findings",
     "moa-table",
+    "moa-table-live",
+    "moa-table-minimal",
     "moa-prompt",
     "moa-preflight-compact",
     "moa-preflight-mid",
@@ -58,6 +60,7 @@
     "moa-conflict-compact",
     "moa-plan-review-compact",
     "moa-findings-compact",
+    "moa-table-compact",
     "moa-prompt-compact"
   ]
 }

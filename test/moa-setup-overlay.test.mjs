@@ -160,7 +160,7 @@ try {
 		await h.mounted();
 		down(h, 7);
 		assert.match(h.row("minimal fan-out header"), /\boff\b/);
-		assert.match(h.flat(), /Hide the phase band and shimmer the active phase heading instead\. Applies to the next run\./);
+		assert.match(h.flat(), /Hide the phase band; the active phase's heading is drawn as its chip instead\. Applies to the next run\./);
 		h.send(KEYS.escape);
 		assert.equal(await pending, false);
 	}

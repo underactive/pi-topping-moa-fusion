@@ -177,7 +177,7 @@ export interface MoaConfig {
 	autoResolveConflicts: boolean;
 	/** Use LLM-summarized plan names (true) or random adjective-adjective-noun phrases (false). */
 	useSummaryName: boolean;
-	/** Hide the phase/model band above the MoA table and shimmer the active phase name instead. Defaults to false. */
+	/** Hide the phase/model band above the MoA table; the active phase's heading is drawn as its chip instead. Defaults to false. */
 	minimalFanoutHeader: boolean;
 	/**
 	 * Whether the user has been through the setup overlay at least once. Gates the

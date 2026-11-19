@@ -114,19 +114,21 @@ The approved plan is persisted across session restarts. You can run `/mf-plan-im
 
 ### The MoA Fusion table
 
-When an MoA run starts, a `MoA Fusion` table pins itself above the editor and stays there for the whole run — proposer fan-out, synthesis, the in-session implementation turn, and verification. The plan's summarized name sits at the right of the title bar.
+When an MoA run starts, a `MoA Fusion` table pins itself above the editor and stays there for the whole run — proposer fan-out, synthesis, the in-session implementation turn, and verification. It is drawn in the same design language as the other MoA dialogs and as pi-topping-persona-audit's progress table: a panel with a rail down its left edge, titled `MOA FUSION · <plan name>` with the plan's summarized name (left out rather than cut off when the terminal is too narrow for both). The rail is lit while agents work and dims while a prompt waits on you.
 
-Under the title, a phase band traces the pipeline — `Plan › Synthesize › Implement › Verify` — with each phase's model beneath its name. The active phase shimmers. (The band's chevrons are Powerline glyphs; without a Nerd Font they render as boxes.)
+Under the title, a phase band shows the pipeline as four tab chips — `Plan`, `Synthesize`, `Implement`, `Verify` — each with its model underneath: the model id without its provider, and for Plan the proposers' names while they fit, otherwise their count. The active phase is a solid accent chip with a spinner (a dot when nothing is in flight); a finished phase is marked `✓`, one with a failed or cancelled row `✗`, and later phases `○`. In front of each model, one `■` swatch per row shows the thinking-level colour that row's meter is drawn in, so the Plan chip shows a swatch for every proposer. Terminals narrower than 55 columns leave the band out.
 
-Rows are grouped under `── Plan`, `── Synthesize`, `── Implement`, and `── Verify` headings, one row per model. Roles that have not started yet show as dim queued rows, so the table's shape is visible from the first second. Each row carries:
+Rows are grouped under UPPERCASE `PLAN`, `SYNTHESIZE`, `IMPLEMENT`, and `VERIFY` headings, one row per model, with working rows on a dim highlight. Roles that have not started yet show as dim queued rows, so the table's shape is visible from the first second. Each row carries:
 
 - **MODEL** — the provider/model reference.
 - **CTX** — how much of that model's context window its latest turn is using.
 - **MONITOR** — an activity meter of *generated output* rate, independent of CTX: an agent can be deep into its context window and idle, or near empty and generating hard. Uses provider-reported token counts when available, otherwise word counts of the streamed deltas. Each row's meter is tinted with the thinking level that row is running under, using that level's native theme colour (`off` through `max`), so you can read a row's effort at a glance; the hue is tracked per row, so the same model can show different colours in different slots and it follows retries, model swaps, verifier fallback, and resumed runs. A row whose level is unknown falls back to the neutral accent colour, and idle cells and settled traces keep their usual dimming under whichever hue applies.
-- **ACTIVITY** — what the agent is doing, with its current tool call beneath, its tool name and argument highlighted with pi's own bold `toolTitle`/`accent` theme colours.
-- **TURNS** / **TOOLS** / **COST** / **TIME** — assistant turns completed, tool calls started, model cost (the sum of the cost reported for each response; registry rates over the token totals only when no cost is reported), and elapsed time. All freeze when the agent settles.
+- **ACTIVITY** — what the agent is doing, with its current tool call beneath (the tool name bold, its argument in the accent colour). A failed row's error is wrapped in full beneath it.
+- **TURNS** / **TOOLS** / **COST** / **TIME** — assistant turns completed, tool calls started, model cost (the sum of the cost reported for each response; registry rates over the token totals only when no cost is reported), and elapsed time. All freeze when the agent settles. On a narrow terminal these four columns go first; after that a long model ref is shortened before the status text is.
 
-With the [minimal fan-out header](#minimal-fan-out-header) setting on, the band is hidden and the active phase's heading (for example `── Plan`) shimmers instead; per-phase models then appear only in each row's MODEL cell.
+The footer shows the run's total cost and active time on the left — a `*` marks a total that leaves out a row with no reported cost yet, and time spent waiting on you is shown beside it as `(+M:SS waiting)` rather than counted — and `esc cancel · f2 toggle preview · f3 observe` on the right.
+
+With the [minimal fan-out header](#minimal-fan-out-header) setting on, the band is hidden and the active phase's heading (for example `PLAN`) is drawn as its accent chip instead; per-phase models then appear only in each row's MODEL cell.
 
 While an agent is working, its row also shows a dim, guttered preview of the latest four wrapped lines from the same transcript used by Observe. The preview follows the newest output automatically; short terminals reduce or drop preview lines after preserving tool activity, and narrow terminals omit previews entirely.
 
@@ -327,7 +329,7 @@ The default is **2**. Set **0** to disable automatic repair offers — verificat
 
 #### Minimal fan-out header
 
-The **minimal fan-out header** row in `/mf-plan-settings` hides the phase/model band and makes the active phase name shimmer. Press Space on the row to turn it on or off. The option applies to the plan, resumed-implementation, opinion, and debate tables. On truecolor themes, the sweep covers the phase name alone — the `── ` prefix and the trailing rule stay flat; other themes show a flat highlight on the name.
+The **minimal fan-out header** row in `/mf-plan-settings` hides the phase/model band; the active phase's heading is drawn as its chip instead — the spinner and the phase name in a solid accent chip — and the band's three rows go to activity and preview lines. Press Space on the row to turn it on or off. The option applies to the plan, resumed-implementation, opinion, and debate tables.
 
 The setting persists in `~/.pi/agent/mf-plan/settings.json`:
 
@@ -485,13 +487,14 @@ src/
     ├── generated/           # Dialogs ported from the ../opentui-dialogs mockups (`npm run port:ui`); do not edit
     ├── moa-dialogs.ts       # Adapters: extension state into each generated dialog's props, its result back
     ├── dialogKeys.ts        # pi's keybindings for the dialogs: rebound keys in, the key rows' labels out
-    ├── chrome.ts            # Shared frame/render primitives for the hand-written widget and working card
+    ├── chrome.ts            # Shared frame/render primitives for the working card, and the table's tick and spinner
     ├── agentStatus.ts
     ├── moaModelPicker.ts
     ├── opinionModelPicker.ts
     ├── debateModelPicker.ts
     ├── moaSetupOverlay.ts     # /mf-plan-settings, with the nested agent-roster manager
-    ├── moaProgressWidget.ts
+    ├── moaProgressWidget.ts   # The MoA table's rows, run clock, ticker, meters and preview cache
+    ├── moaProgressOpenTui.ts  # Adapter: the widget's state into the generated MoaTable, one frame at a time
     ├── programStatus.ts
     ├── agentTranscript.ts      # Shared Observe/inline-preview transcript formatting
     ├── planReviewOverlay.ts

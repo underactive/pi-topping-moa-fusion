@@ -59,7 +59,8 @@ function fakePi() {
 function fakeCtx() {
 	const state = { widget: undefined, mounts: 0, disposed: 0, notices: [] };
 	const tui = { requestRender: () => {}, terminal: { rows: 40, columns: 120 } };
-	const theme = { fg: (_color, text) => text, bold: (text) => text };
+	// What the OpenTUI runtime resolves the table's palette from (no colours: every token paints the terminal default).
+	const theme = { colors: {}, getColorMode: () => "truecolor", fg: (_color, text) => text, bold: (text) => text };
 	const ctx = {
 		mode: "tui",
 		hasUI: false,
@@ -538,7 +539,8 @@ try {
 			widget = controller.moaRunHost.getActiveProgressWidget();
 			assert.ok(widget, "a resumed run builds its progress table");
 			assert.equal(widget.minimalFanoutHeader, true);
-			assert.match(state.widget.render(100).map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""))[1], /MODEL/);
+			// Rows 0–2 are the panel's top rail, its title and the blank under it; with the band hidden the column header follows at once.
+			assert.match(state.widget.render(100).map((line) => line.replace(/\x1b\[[0-9;]*m/g, ""))[3], /MODEL/);
 
 			const mounts = state.mounts;
 			saveMoaConfig({ ...loadMoaConfig(), minimalFanoutHeader: false });

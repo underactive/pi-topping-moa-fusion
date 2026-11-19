@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 
-const { MoaProgressWidget, MoaProgressTableComponent, tableColumns } = await import("../src/ui/moaProgressWidget.ts");
+const { MoaProgressWidget, MoaProgressTableComponent } = await import("../src/ui/moaProgressWidget.ts");
+const { tableLayout } = await import("../src/ui/generated/moa/progress.ts");
 const { formatAgentPreview } = await import("../src/ui/agentTranscript.ts");
 const { formatElapsed, formatTokens, usageBar, contextPercent } = await import("../src/ui/agentStatus.ts");
 const { resolveModelCost } = await import("../src/moa/modelRuntime.ts");
@@ -16,28 +17,66 @@ const IMPLEMENTER = { provider: "anthropic", id: "claude-opus-4" };
 const VERIFIER = { provider: "openai", id: "gpt-5" };
 const CONTEXT_WINDOW = 200_000;
 const PLAN_NAME = "voice-transcribe-plan";
-const CHEVRONS = new Set(["\u{E0B9}", "\u{E0BB}"]);
-/** Width of one band column at render width 100 (body 96, three chevron columns, four phases). */
-const BAND_COL = Math.floor((100 - 4 - 3) / 4);
+
 /**
- * A theme stub whose colors are visible in output but cost no columns: SGR 1
- * for text, SGR 2 for dim, SGR 4 for muted, SGR 5 for toolTitle, SGR 6 for
- * accent, SGR 3 for everything else, and a distinct SGR 9/29 bold wrapper.
- * Literal tags would count toward the row width and force truncation.
+ * pi theme doubles for the OpenTUI runtime, which resolves the table's palette from a theme's
+ * `colors`, `getColorMode()` and, when present, the escape sequences pi opens each token with.
+ * CODED_THEME opens every token the table uses with its own 256-colour index, so a rendered
+ * cell can be traced back to the pi token it was painted with. PLAIN_THEME has no colours at
+ * all: every token paints the terminal default, as pi's theme does on a terminal that reports
+ * none.
  */
-const TAG_CODES = { text: 1, dim: 2, muted: 4, toolTitle: 5, accent: 6 };
-const TAGGED_THEME = {
-	fg: (color, text) => `\x1b[${TAG_CODES[color] ?? 3}m${text}\x1b[0m`,
-	bold: (text) => `\x1b[9m${text}\x1b[29m`,
+const TOKEN_CODES = {
+	accent: 31, text: 32, dim: 33, muted: 34, borderMuted: 35, success: 36, error: 37, warning: 38,
+	mdLink: 39, mdHeading: 40, selectedBg: 41, toolPendingBg: 42,
+	thinkingOff: 90, thinkingMinimal: 91, thinkingLow: 92, thinkingMedium: 93,
+	thinkingHigh: 94, thinkingXhigh: 95, thinkingMax: 96,
 };
-const TEXT_CELL = (label) => new RegExp(`\\x1b\\[1m *${label} *\\x1b\\[0m`);
-const DIM_CELL = (label) => new RegExp(`\\x1b\\[2m *${label} *\\x1b\\[0m`);
-const MUTED_PREVIEW = (label) => new RegExp(`\\x1b\\[4m│ ${label}`);
-const TOOL_TITLE_CELL = (label) => new RegExp(`\\x1b\\[5m\\x1b\\[9m${label}\\x1b\\[29m\\x1b\\[0m`);
-const ACCENT_CELL = (label) => new RegExp(`\\x1b\\[6m${label}\\x1b\\[0m`);
+const CODE = TOKEN_CODES;
+const CODED_THEME = {
+	colors: {},
+	getColorMode: () => "truecolor",
+	getFgAnsi: (token) => `\x1b[38;5;${TOKEN_CODES[token] ?? 15}m`,
+	getBgAnsi: (token) => `\x1b[48;5;${TOKEN_CODES[token] ?? 16}m`,
+};
+const PLAIN_THEME = { colors: {}, getColorMode: () => "truecolor" };
+
+/**
+ * A rendered line as its styled runs. The runtime opens every run with a reset that carries the
+ * run's attributes (`\x1b[0;1;7m`: bold, reverse), then its foreground and background.
+ */
+function runs(line) {
+	const found = [];
+	for (const m of line.matchAll(/\x1b\[0((?:;\d+)*)m((?:\x1b\[[34][\d;]*m)*)([^\x1b]*)/g)) {
+		const attrs = new Set(m[1].split(";").filter(Boolean).map(Number));
+		const fg = /\x1b\[38;5;(\d+)m/.exec(m[2])?.[1];
+		const bg = /\x1b\[48;5;(\d+)m/.exec(m[2])?.[1];
+		found.push({
+			bold: attrs.has(1), dim: attrs.has(2), reverse: attrs.has(7),
+			fg: fg === undefined ? undefined : Number(fg), bg: bg === undefined ? undefined : Number(bg),
+			text: m[3],
+		});
+	}
+	return found;
+}
+/** The styled run that draws `text`. */
+const runOf = (line, text) => runs(line).find((run) => run.text.includes(text));
+
+// The panel's rows: its top rail row, the title, the blank under the title, then the body,
+// which starts with the band when it shows and the column header otherwise.
+const TITLE_ROW = 1;
+const FIRST_BODY_ROW = 3;
+/** A row with nothing on it but the panel's rail. */
+const blank = (line) => /^▌?\s*$/.test(line);
+const headerIndex = (lines) => lines.findIndex((line) => /MODEL.*CTX.*MONITOR/.test(line));
+const footerRuleIndex = (lines) => lines.findLastIndex((line) => /^▌ ─+\s*$/.test(line));
+/** The rows between the column header and the footer rule: headings, agent rows and sub-rows. */
+const bodyRows = (lines) => lines.slice(headerIndex(lines) + 1, footerRuleIndex(lines));
+/** A phase heading, plain or drawn as the active chip. */
+const headingIndex = (lines, name) => lines.findIndex((line) => new RegExp(`^▌ +(?:[◐◓◑◒●] )?${name}\\s*$`).test(line));
 
 /** Fake ExtensionContext mirroring pi's setExtensionWidget replace/dispose semantics. */
-function fakeCtx(mode = "tui", theme = TAGGED_THEME) {
+function fakeCtx(mode = "tui", theme = CODED_THEME) {
 	const state = { widget: undefined, mounts: 0, disposed: 0, order: [] };
 	const tui = { requestRender: () => {}, terminal: { rows: 40, columns: 120 } };
 	const ctx = {
@@ -64,29 +103,12 @@ function fakeCtx(mode = "tui", theme = TAGGED_THEME) {
 
 const assistantMessage = (text) => ({ role: "assistant", content: [{ type: "text", text }] });
 
-/**
- * A theme whose fg escape encodes each ThemeColor as a distinct SGR code, so a
- * rendered MONITOR meter cell can be traced back to the hue it was painted
- * with. Thinking levels map to 90–96; accent — the unknown-level fallback — is
- * 31, and dim (idle cells / the settled-trace wrapper) is 2.
- */
-const HUE_CODES = {
-	accent: 31, dim: 2, text: 1, success: 32, error: 33,
-	thinkingOff: 90, thinkingMinimal: 91, thinkingLow: 92, thinkingMedium: 93,
-	thinkingHigh: 94, thinkingXhigh: 95, thinkingMax: 96,
-};
-const HUE_THEME = { fg: (color, text) => `\x1b[${HUE_CODES[color] ?? 39}m${text}\x1b[0m`, bold: (text) => text };
+/** The 256-colour index CODED_THEME paints each thinking level's token with. */
 const THINKING_HUE = { off: 90, minimal: 91, low: 92, medium: 93, high: 94, xhigh: 95, max: 96 };
 const BRAILLE_ANY = "⢀⣀⣠⣤⣴⣶⣾⣿";
-/** SGR codes painted directly onto each MONITOR braille glyph in a rendered line. */
+/** The foreground index painted on each MONITOR braille glyph in a rendered line. */
 function meterHueCodes(line) {
-	const codes = [];
-	const re = /\x1b\[(\d+)m([⠀-⣿])/g;
-	let match;
-	while ((match = re.exec(line)) !== null) {
-		if (BRAILLE_ANY.includes(match[2])) codes.push(Number(match[1]));
-	}
-	return codes;
+	return runs(line).flatMap((run) => [...run.text].filter((ch) => BRAILLE_ANY.includes(ch)).map(() => run.fg));
 }
 /** Drive the first `count` rows' meters off idle with a steady high output rate. */
 function driveMeters(widget, component, count) {
@@ -193,18 +215,22 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	widget.updateOutput(0, 1200, 0);
 	widget.update(1, "error", "spawn failed");
 
-	const lines = current().render(100).map(strip);
-	assert.match(lines[0], /^══ MoA Fusion ═+ voice-transcribe-plan ══$/);
-	assert.match(lines[1], /MODEL.*CTX.*MONITOR.*ACTIVITY.*TURNS.*TOOLS.*COST.*TIME/);
-	assert.match(lines[2], /── Plan /, "the first phase group carries a heading");
-	assert.match(lines.at(-2), /esc cancel · f2 toggle preview · f3 observe/);
-	assert.match(lines.at(-1), /^═+$/);
-	assert.match(lines.at(-3), /^─+$/, "the footer separator stays single-line");
+	// Wide enough for the whole model ref: below this a long label gives way to the status text.
+	const lines = current().render(120).map(strip);
+	assert.ok(lines.every((line) => line.startsWith("▌")), "the table is a rail panel: the rail runs down every row");
+	assert.ok(blank(lines[0]) && blank(lines.at(-1)), "the rail runs through a blank row above the title and below the last line");
+	assert.match(lines[TITLE_ROW], /^▌ MOA FUSION · VOICE-TRANSCRIBE-PLAN\s*$/, "the title is uppercase and carries the plan name");
+	assert.ok(blank(lines[TITLE_ROW + 1]), "a blank row sits under the title");
+	assert.match(lines[FIRST_BODY_ROW], /MODEL.*CTX.*MONITOR.*ACTIVITY.*TURNS.*TOOLS.*COST.*TIME/);
+	assert.match(lines[FIRST_BODY_ROW + 1], /^▌ PLAN\s*$/, "the first phase group carries an UPPERCASE heading");
+	assert.match(lines.at(-2), /esc cancel · f2 toggle preview · f3 observe\s*$/, "the shortcuts sit at the right of the action bar");
+	assert.match(lines.at(-2), /^▌ total cost /, "with the totals at its left");
+	assert.match(lines.at(-3), /^▌ ─+\s*$/, "a single-line rule separates the footer");
 
 	const working = lines.find((l) => l.includes("anthropic/claude-opus-4"));
 	assert.match(working, /21\.0%/, "context percentage is right-aligned to one decimal");
 	assert.match(working, /[⢀⣀⣠⣤⣴⣶⣾⣿]{8}/, "eight monitor cells");
-	assert.match(working, /7 {6}3 {4}\$0\.123 {4}0:00 {2}$/, "turns, tool calls, cost, and elapsed are right-justified against the table edge");
+	assert.match(working, /7 {6}3 {3}\$0\.123 {3}0:00 {2}$/, "turns, tool calls, cost, and elapsed are right-justified against the table edge");
 	assert.match(working, /exploring/, "the activity status remains visible when the stats block narrows the column");
 
 	const sub = lines.find((l) => l.includes("↳ grep"));
@@ -217,9 +243,9 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	widget.stopWidget();
 }
 
-// ── activity highlighting: dim arrow, bold toolTitle name, accent argument ──
+// ── activity highlighting: dim arrow, bold link-coloured name, accent argument ──
 {
-	const { ctx, current } = fakeCtx("tui", TAGGED_THEME);
+	const { ctx, current } = fakeCtx("tui", CODED_THEME);
 	const widget = new MoaProgressWidget(ctx, () => CONTEXT_WINDOW, {}, PLAN_NAME);
 	widget.startFanout(PROPOSERS);
 	widget.queueRoleRow("Synthesize", SYNTHESIZER);
@@ -229,7 +255,6 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	widget.updateRoleActivity("Synthesize", "bash  npm test");
 
 	const lines = current().render(140);
-	const escapeRegExp = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 	const cases = [
 		["read  src/a/very/long/path/to/some/file.ts", "read", "src/a/very/long/path/to/some/file.ts"],
 		['grep  "handleRequest"', "grep", '"handleRequest"'],
@@ -238,9 +263,15 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	for (const [original, tool, arg] of cases) {
 		const line = lines.find((l) => strip(l).includes(`↳ ${original}`));
 		assert.ok(line, `activity line for ${JSON.stringify(original)} renders`);
-		assert.match(line, /\x1b\[2m↳ \x1b\[0m/, "the gutter arrow is its own dim segment");
-		assert.match(line, TOOL_TITLE_CELL(tool), "the tool name is bold and toolTitle-colored");
-		assert.match(line, ACCENT_CELL(escapeRegExp(arg)), "the argument is accent-colored");
+		const arrow = runs(line).find((run) => run.text === "↳ ");
+		assert.ok(arrow, "the gutter arrow is its own segment");
+		assert.equal(arrow.fg, CODE.dim, "and it is dim");
+		const name = runs(line).find((run) => run.text === tool);
+		assert.ok(name?.bold && name.fg === CODE.mdLink, "the tool name is bold, in pi's link colour as persona-audit draws it");
+		const argument = runs(line).find((run) => run.text.startsWith(arg));
+		assert.ok(argument, "the argument is its own segment");
+		assert.equal(argument.fg, CODE.accent, "the argument is accent-colored");
+		assert.equal(argument.text.trimEnd(), arg, `the argument is ${JSON.stringify(arg)} exactly`);
 		assert.equal(strip(line).includes(`↳ ${original}`), true, "stripped text preserves the original activity exactly, including repeated spaces");
 	}
 	widget.stopWidget();
@@ -248,7 +279,7 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 
 // ── activity highlighting stays aligned and truncates safely across widths ──
 {
-	const { ctx, current } = fakeCtx("tui", TAGGED_THEME);
+	const { ctx, current } = fakeCtx("tui", CODED_THEME);
 	const widget = new MoaProgressWidget(ctx, () => CONTEXT_WINDOW, {}, PLAN_NAME);
 	widget.startFanout(PROPOSERS);
 	widget.updateActivity(0, "read  src/a/very/long/path/to/some/file.ts");
@@ -269,12 +300,12 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	widget.startFanout(PROPOSERS);
 	const component = current();
 
-	assert.match(strip(component.render(100)[0]), /═ voice-transcribe-plan ══$/, "the plan name is right-aligned against the edge");
+	assert.match(strip(component.render(100)[TITLE_ROW]), /^▌ MOA FUSION · VOICE-TRANSCRIBE-PLAN\s*$/, "the plan name follows the title");
 
 	// Too narrow for both: the name goes, since a cut-off slug names a different plan.
-	const narrow = strip(component.render(40)[0]);
-	assert.ok(!narrow.includes(PLAN_NAME), "a narrow title bar drops the name instead of truncating it");
-	assert.match(narrow, /^══ MoA Fusion ═+$/, "and keeps the title");
+	const narrow = strip(component.render(30)[TITLE_ROW]);
+	assert.ok(!narrow.toLowerCase().includes(PLAN_NAME), "a narrow title drops the name instead of truncating it");
+	assert.match(narrow, /^▌ MOA FUSION\s*$/, "and keeps the title");
 	widget.stopWidget();
 }
 
@@ -283,7 +314,7 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	const { ctx, current } = fakeCtx();
 	const widget = new MoaProgressWidget(ctx, () => CONTEXT_WINDOW);
 	widget.startFanout(PROPOSERS);
-	assert.match(strip(current().render(100)[0]), /^══ MoA Fusion ═+$/);
+	assert.match(strip(current().render(100)[TITLE_ROW]), /^▌ MOA FUSION\s*$/);
 	widget.stopWidget();
 }
 
@@ -298,10 +329,11 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	widget.setPhaseModels({ Plan: PROPOSERS });
 	widget.startFanout(PROPOSERS);
 	const lines = current().render(140).map(strip);
-	assert.match(lines[0], /^══ MoA Opinion ═+$/);
-	assert.ok(lines.some((line) => line.includes("── Opinion ")));
+	assert.match(lines[TITLE_ROW], /^▌ MOA OPINION\s*$/);
+	assert.notEqual(headingIndex(lines, "OPINION"), -1, "the phase heading uses the display label");
+	assert.equal(headingIndex(lines, "PLAN"), -1, "and never the internal phase name");
 	assert.ok(lines.some((line) => line.includes("analyzing & answering")));
-	assert.ok(lines.some((line) => line.includes("Opinion")), "the phase band uses the display label");
+	assert.match(lines[FIRST_BODY_ROW], /◐ Opinion\s/, "the phase band uses the display label");
 	widget.stopWidget();
 }
 
@@ -347,7 +379,7 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 
 // ── working transcripts render four-line, bottom-pinned gutter blocks ────
 {
-	const { ctx, current } = fakeCtx("tui", TAGGED_THEME);
+	const { ctx, current } = fakeCtx("tui", CODED_THEME);
 	const widget = new MoaProgressWidget(ctx, () => CONTEXT_WINDOW, {}, PLAN_NAME);
 	widget.startFanout(PROPOSERS);
 	widget.updateActivity(0, "read a.ts");
@@ -359,20 +391,22 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	const lines = rendered.map(strip);
 	const first = lines.findIndex((line) => line.includes("anthropic/claude-opus-4"));
 	const second = lines.findIndex((line) => line.includes("openai/gpt-5"));
-	assert.match(rendered[first], TEXT_CELL("exploring & planning"), "the active activity value uses the text color");
+	assert.equal(runOf(rendered[first], "exploring & planning").fg, CODE.muted, "a working row's status is the brighter grey (pi's muted)");
+	assert.equal(runOf(rendered[first], "exploring & planning").bg, CODE.toolPendingBg, "on the working row's dim selection background");
 	const firstActivity = lines.findIndex((line, index) => index > first && line.includes("↳ read a.ts"));
 	assert.match(lines[firstActivity + 1], /│ /, "the preview follows activity without a blank separator");
-	assert.ok(/^ +$/.test(lines[second - 1]), "the preview ends with a blank separator");
-	const firstPreviewOutput = rendered.find((line) => line.includes("│ first proposer newest"));
+	assert.ok(blank(lines[second - 1]), "the preview ends with a blank separator");
+	const firstPreviewOutput = rendered.find((line) => strip(line).includes("│ first proposer newest"));
 	assert.ok(firstPreviewOutput, "the first preview output renders");
-	assert.match(firstPreviewOutput, MUTED_PREVIEW("first proposer newest"), "preview output uses the muted color");
+	assert.equal(runOf(firstPreviewOutput, "│ ").fg, CODE.borderMuted, "the preview gutter is drawn in the border colour");
+	assert.equal(runOf(firstPreviewOutput, "first proposer newest").fg, CODE.dim, "preview output uses the dim colour");
 	const firstPreview = lines.slice(first + 1, second).filter((line) => line.includes("│ "));
 	const secondPreview = lines.slice(second + 1).filter((line) => line.includes("│ "));
 	assert.equal(firstPreview.length, 4, "the first working row receives four preview lines");
 	assert.equal(secondPreview.length, 4, "the second working row receives four preview lines");
 	assert.match(firstPreview.at(-1), /first proposer newest/, "newest first-agent output is bottom-pinned");
 	assert.match(secondPreview.at(-1), /second proposer newest/, "newest second-agent output is bottom-pinned");
-	assert.ok(firstPreview.slice(0, -1).every((line) => line.trim() === "│"), "short previews are padded above");
+	assert.ok(firstPreview.slice(0, -1).every((line) => /^▌\s+│\s*$/.test(line)), "short previews are padded above");
 
 	widget.updateTranscript(0, [assistantMessage(`preview ${"x".repeat(120)}`)]);
 	const wideLines = component.render(100).map(strip);
@@ -383,11 +417,13 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	assert.ok(statsStart >= 0, "the wide table includes the right-aligned stats columns");
 	assert.equal(widePreview.slice(statsStart).trim(), "", "live output stops before the stats columns");
 
-	component.tui.terminal.rows = 20;
+	// The table may take 65% of the terminal. Its panel, header and footer cost seven rows, the two
+	// agent rows and their heading three: 24 rows leave five for sub-rows, 19 rows leave two.
+	component.tui.terminal.rows = 24;
 	const short = component.render(80).map(strip);
 	assert.equal(short.filter((line) => line.includes("↳ ")).length, 2, "activity survives before previews");
 	assert.equal(short.filter((line) => line.includes("│ ")).length, 3, "preview lines degrade evenly on a short terminal");
-	component.tui.terminal.rows = 16;
+	component.tui.terminal.rows = 19;
 	const tighter = component.render(80).map(strip);
 	assert.equal(tighter.filter((line) => line.includes("↳ ")).length, 2, "all activity survives when previews are dropped");
 	assert.equal(tighter.filter((line) => line.includes("│ ")).length, 0, "previews drop after activity");
@@ -417,7 +453,7 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 
 // ── F2 toggles live transcript previews without touching activity rows ───
 {
-	const { ctx, current } = fakeCtx("tui", TAGGED_THEME);
+	const { ctx, current } = fakeCtx("tui", CODED_THEME);
 	const widget = new MoaProgressWidget(ctx, () => CONTEXT_WINDOW, {}, PLAN_NAME);
 	widget.startFanout(PROPOSERS);
 	widget.updateActivity(0, "read a.ts");
@@ -450,7 +486,7 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 
 // ── snapshots recorded while hidden render immediately after togglePreview ──
 {
-	const { ctx, current } = fakeCtx("tui", TAGGED_THEME);
+	const { ctx, current } = fakeCtx("tui", CODED_THEME);
 	const widget = new MoaProgressWidget(ctx, () => CONTEXT_WINDOW, {}, PLAN_NAME);
 	widget.startFanout(PROPOSERS);
 	widget.updateActivity(0, "read a.ts");
@@ -479,25 +515,27 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	const { widget, current } = makeWidget();
 	widget.startFanout(PROPOSERS);
 	const component = current();
-	const blank = (l) => /^ +$/.test(l);
 
 	const initial = component.render(80).map(strip);
-	assert.equal(initial.filter(blank).length, PROPOSERS.length, "one reserved activity line below each active agent");
-	assert.ok(!blank(initial[2]), "the phase heading is followed by the first agent");
-	assert.ok(blank(initial[4]), "the first reserved slot separates the agents");
-	assert.ok(blank(initial.at(-4)), "the last slot reserves room for the final agent's activity");
+	const body = bodyRows(initial);
+	assert.equal(body.filter(blank).length, PROPOSERS.length, "one reserved activity line below each active agent");
+	assert.match(body[0], /^▌ PLAN\s*$/, "the body opens with the phase heading");
+	assert.ok(!blank(body[1]), "the phase heading is followed by the first agent");
+	assert.ok(blank(body[2]), "the first reserved slot separates the agents");
+	assert.ok(blank(body.at(-1)), "the last slot reserves room for the final agent's activity");
 
 	widget.updateActivity(0, "read  a.ts");
 	widget.updateActivity(1, "read  b.ts");
 	const roomy = component.render(80).map(strip);
 	assert.equal(roomy.length, initial.length, "activity fills the reserved slots without expanding the table");
-	assert.equal(roomy.filter(blank).length, 0, "every reserved slot is filled once agents report activity");
+	assert.equal(bodyRows(roomy).filter(blank).length, 0, "every reserved slot is filled once agents report activity");
 	assert.ok(roomy.some((l) => l.includes("↳ read  a.ts")));
 
-	// The reduced budget leaves room for activity but not cosmetic placeholders.
-	component.tui.terminal.rows = 14;
+	// The reduced budget leaves room for activity but not cosmetic placeholders: at 17 rows the
+	// table may take 11, and its panel, header, footer, two agents and their heading take ten.
+	component.tui.terminal.rows = 17;
 	const tight = component.render(80).map(strip);
-	assert.equal(tight.filter(blank).length, 0, "cosmetic padding yields first");
+	assert.equal(bodyRows(tight).filter(blank).length, 0, "cosmetic padding yields first");
 	assert.ok(tight.some((l) => l.includes("↳ read  a.ts")), "tool activity outranks padding");
 	widget.stopWidget();
 }
@@ -535,12 +573,13 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 
 	widget.updateRoleUsage("Synthesize", 10_000, 2, 1, 0.456);
 	const lines = current().render(100).map(strip);
-	assert.ok(lines.some((l) => l.includes("✓ anthropic/claude-opus-4")), "proposer rows are retained");
+	// At 100 columns the label gives way to the status text: the proposer's ref is cut, not dropped.
+	assert.ok(lines.some((l) => l.includes("✓ anthropic/claude")), "proposer rows are retained");
 	assert.match(widget.progressRows()[0].statusText, /^done \(10\.3k tokens\)$/);
 	const wideLines = current().render(140).map(strip);
 	assert.ok(wideLines.some((l) => l.includes("✓ anthropic/claude-opus-4") && l.includes("done (10.3k tokens)")), "completed rows show their output-token count");
 	assert.ok(lines.some((l) => l.includes("google/gemini-3-pro") && l.includes("adjudicati")), "the synthesizer status remains visible within the activity column");
-	assert.ok(lines.some((l) => l.includes("── Synthesize")), "the synthesis phase group carries its own heading");
+	assert.notEqual(headingIndex(lines, "SYNTHESIZE"), -1, "the synthesis phase group carries its own heading");
 	widget.stopWidget();
 }
 
@@ -587,15 +626,15 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 		widget.updateOutput(1, i * 20, 0);
 		component.sampleMeters((now += 100));
 	}
-	const busy = meterOf(component.render(100), "anthropic/claude-opus-4");
+	const busy = meterOf(component.render(120), "anthropic/claude-opus-4");
 	// Cells scroll in from the right, so the last cell is the most recent sample.
-	const newest = (label) => LEVELS.indexOf(meterOf(component.render(100), label)[7]);
+	const newest = (label) => LEVELS.indexOf(meterOf(component.render(120), label)[7]);
 	const peak = newest("openai/gpt-5");
 	assert.notEqual(busy, "⢀".repeat(8), "generation must move the meter off idle");
 
 	widget.update(0, "done");
 	for (let i = 0; i < 20; i++) component.sampleMeters((now += 100));
-	assert.equal(meterOf(component.render(100), "anthropic/claude-opus-4"), busy, "settled rows keep their final trace");
+	assert.equal(meterOf(component.render(120), "anthropic/claude-opus-4"), busy, "settled rows keep their final trace");
 	assert.ok(newest("openai/gpt-5") < peak, "a working row that stops generating decays");
 
 	// An exact-usage correction jumps the cumulative total; the revision bump
@@ -607,21 +646,23 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 }
 
 // ── column layout shrinks agent and activity, in that order ──────────────
+// The generated table's layout, which the widget also uses to wrap previews. Widths are the
+// table's render width: its body is four columns narrower (the rail, the gap and the padding).
 {
 	const labels = ["anthropic/claude-opus-4-20250514"];
-	const wide = tableColumns(120, labels);
-	assert.equal(wide.agent, visibleWidth(labels[0]), "a wide table seats the whole model ref rather than capping it");
+	const wide = tableLayout(labels, 124);
+	assert.equal(wide.labelW, visibleWidth(labels[0]), "a wide table seats the whole model ref rather than capping it");
 	assert.ok(wide.stats, "and keeps the elapsed/turns columns");
-	assert.ok(wide.activity > 20, "the widened stats block still leaves a usable activity column");
+	assert.ok(wide.actW > 20, "the widened stats block still leaves a usable activity column");
 
-	const narrow = tableColumns(60, labels);
+	const narrow = tableLayout(labels, 64);
 	assert.ok(!narrow.stats, "elapsed/turns drop out before the agent name is squeezed to a stub");
-	assert.ok(narrow.agent < wide.agent, "agent column shrinks before activity is starved");
-	assert.ok(narrow.activity >= 10);
+	assert.ok(narrow.labelW < wide.labelW, "agent column shrinks before activity is starved");
+	assert.ok(narrow.actW >= 10);
 
-	const tiny = tableColumns(28, labels);
-	assert.equal(tiny.activity, 0, "the activity column drops out entirely when there is no room");
-	assert.ok(tiny.agent >= 1);
+	const tiny = tableLayout(labels, 32);
+	assert.equal(tiny.actW, 0, "the activity column drops out entirely when there is no room");
+	assert.ok(tiny.labelW >= 1);
 }
 
 // ── elapsed freezes on settle, and minutes never roll into an hours field ─
@@ -665,7 +706,7 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	assert.ok(widget.totalElapsedMs() >= afterSynthesis, "Verify → Implement does not reset the total");
 
 	const footer = current().render(100).map(strip).at(-2);
-	assert.match(footer, /total .* · 0:00/, "the footer renders cumulative active time");
+	assert.match(footer, /total cost \$[\d.]+\*? · total 0:00/, "the footer renders cumulative active time");
 	widget.stopWidget();
 }
 
@@ -679,87 +720,79 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	widget.stopWidget();
 }
 
-// ── phase band: all four phases with chevrons at matching columns ─────────
+// ── phase band: one two-row tab chip per phase, the active one ink on accent ─
 {
-	const { ctx, current } = fakeCtx("tui", TAGGED_THEME);
+	const { ctx, current } = fakeCtx("tui", CODED_THEME);
 	const widget = new MoaProgressWidget(ctx, () => CONTEXT_WINDOW);
 	widget.setPhaseModels({ Plan: PROPOSERS, Synthesize: SYNTHESIZER, Implement: IMPLEMENTER, Verify: VERIFIER });
-	widget.startFanout(PROPOSERS);
-	widget.queueRoleRow("Synthesize", SYNTHESIZER);
-	widget.queueRoleRow("Implement", IMPLEMENTER);
+	widget.startFanout(PROPOSERS, ["high", "low"]);
+	widget.queueRoleRow("Synthesize", SYNTHESIZER, "medium");
+	widget.queueRoleRow("Implement", IMPLEMENTER, "xhigh");
 	widget.queueRoleRow("Verify", VERIFIER);
 
 	const lines = current().render(100);
-	assert.match(strip(lines[1]), /Plan.*Synthesize.*Implement.*Verify/, "the band names every phase in order");
-	assert.match(strip(lines[2]), /opus.*gemini.*opus.*gpt/, "the band names each phase's model compactly");
-	assert.equal(strip(lines[3]), "─".repeat(100), "the band closes with a rule");
+	const names = strip(lines[FIRST_BODY_ROW]);
+	const models = strip(lines[FIRST_BODY_ROW + 1]);
+	assert.match(names, /Plan.*Synthesize.*Implement.*Verify/, "the band names every phase in order");
+	assert.match(models, /2 proposers.*gemini-3-pro.*claude-opus-4.*gpt-5/, "under each phase its model without the provider; proposers that do not fit are counted");
+	assert.match(strip(lines[FIRST_BODY_ROW + 2]), /^▌ ─{96}\s*$/, "the band closes with a rule");
+	assert.equal(visibleWidth(lines[FIRST_BODY_ROW]), 100, "the band fills the row exactly");
 
-	// The four phase cells fill the body: 4 cells + 3 chevrons across the body.
-	const chevronIndices = (line) => [...strip(line)]
-		.map((ch, i) => ({ ch, i }))
-		.filter(({ ch }) => CHEVRONS.has(ch))
-		.map(({ i }) => i);
-	assert.equal(chevronIndices(lines[1]).length, 3, "three chevrons divide the four phases");
-	assert.deepEqual(chevronIndices(lines[1]), chevronIndices(lines[2]), "the chevron halves land in the same columns on both band rows");
-	assert.equal(visibleWidth(lines[1]), 100, "the band fills the row exactly");
+	// Fan-out makes Plan the active phase: a solid accent chip drawn in ink, which the runtime
+	// paints as reverse video over the accent. Its spinner, name, swatches and model are all ink.
+	const plan = runOf(lines[FIRST_BODY_ROW], "Plan");
+	assert.ok(plan.reverse && plan.bold && plan.fg === CODE.accent, "the active phase is a solid accent chip in ink");
+	assert.match(plan.text, /^ [◐◓◑◒] Plan/, "with its spinner while work is in flight");
+	assert.ok(runOf(lines[FIRST_BODY_ROW + 1], "2 proposers").reverse, "the chip's model row is ink on accent too");
+	assert.ok(runOf(lines[FIRST_BODY_ROW + 1], "■■").reverse, "and so are its swatches");
+	for (const phase of ["Synthesize", "Implement", "Verify"]) {
+		const chip = runOf(lines[FIRST_BODY_ROW], phase);
+		assert.ok(!chip.reverse && chip.bg === CODE.selectedBg, `${phase} sits on the inactive chip background`);
+		assert.equal(chip.fg, CODE.dim, `${phase} is pending, so its name is dim`);
+	}
+	assert.match(names, /○ Synthesize.*○ Implement.*○ Verify/, "pending phases are marked ○");
+	assert.ok(!lines.some((line) => line.includes("\x1b[38;2;")), "nothing shimmers: every colour is a theme token, none a per-character sweep");
 
-	// Fan-out sets the active phase to Plan, which renders in the text tone
-	// while every other phase stays dim.
-	assert.match(lines[1], TEXT_CELL("Plan"), "only the active phase highlights");
-	assert.match(lines[1], DIM_CELL("Synthesize"), "inactive phases stay dim");
-	assert.match(lines[1], DIM_CELL("Verify"), "inactive phases stay dim");
-	widget.stopWidget();
-}
-
-// ── phase band: the active phase shimmers only with truecolor themes ──────
-{
-	const theme = {
-		fg: (color, text) => `\x1b[${TAG_CODES[color] ?? 3}m${text}\x1b[0m`,
-		bold: (text) => `\x1b[9m${text}\x1b[29m`,
-		getFgAnsi: (color) => (color === "dim" ? "\x1b[38;2;20;30;40m" : "\x1b[38;2;120;130;140m"),
-	};
-	const { ctx, current } = fakeCtx("tui", theme);
-	const widget = new MoaProgressWidget(ctx, () => CONTEXT_WINDOW);
-	widget.setPhaseModels({ Plan: PROPOSERS, Synthesize: SYNTHESIZER, Implement: IMPLEMENTER, Verify: VERIFIER });
-	widget.startFanout(PROPOSERS);
-	widget.queueRoleRow("Synthesize", SYNTHESIZER);
-	widget.queueRoleRow("Implement", IMPLEMENTER);
-	widget.queueRoleRow("Verify", VERIFIER);
+	// Each row of a phase has a swatch in the colour its meter is drawn in, so the Plan chip
+	// shows every proposer's thinking level; a role with no known level is accent.
 	widget.setActivePhase("Implement");
-
-	// The shimmer colors every character it is handed, so one escape per column
-	// of the active cell, plus one per chevron touching it.
-	const escapes = (line) => (line.match(/\x1b\[38;2;\d+;\d+;\d+m/g) ?? []).length;
-	const band = current().render(100);
-	assert.equal(escapes(band[1]), BAND_COL + 2, "the active phase cell and both adjacent chevrons shimmer on the name row");
-	assert.equal(escapes(band[2]), BAND_COL + 2, "the active phase cell and both adjacent chevrons shimmer on the model row");
-	assert.ok(!/\x1b\[38;2;[\d;]+m *Plan/.test(band[1]), "inactive phases do not shimmer");
-
-	// Moving the highlight moves the shimmer to the new cell only. The last
-	// phase has a single neighbouring chevron.
-	widget.setActivePhase("Verify");
 	const moved = current().render(100);
-	assert.equal(escapes(moved[1]), BAND_COL + 1, "Verify plus the one chevron touching it");
-	assert.equal(escapes(moved[2]), BAND_COL + 1, "its model cell plus the same chevron");
-	assert.ok(!/\x1b\[38;2;[\d;]+m *Implement/.test(moved[1]), "the previously active phase stops shimmering");
+	assert.ok(runOf(moved[FIRST_BODY_ROW], "Implement").reverse, "the chip follows the active phase");
+	assert.ok(!runOf(moved[FIRST_BODY_ROW], "Plan").reverse, "and leaves the phase it was on");
+	const swatches = runs(moved[FIRST_BODY_ROW + 1]).filter((run) => run.text === "■");
+	assert.deepEqual(
+		swatches.map((run) => (run.reverse ? "ink" : run.fg)),
+		[THINKING_HUE.high, THINKING_HUE.low, THINKING_HUE.medium, "ink", CODE.accent],
+		"one swatch per proposer in its own level's colour, then each role's; the active chip's in ink, an unknown level in accent",
+	);
+
+	// Settled phases are marked by how their rows ended; with nothing in flight the active chip
+	// keeps its place with a dot instead of the spinner.
+	widget.update(0, "done");
+	widget.update(1, "error", "spawn failed");
+	widget.switchToSynthesizing(SYNTHESIZER, "synthesizing", "medium");
+	widget.settleRoleRow("Synthesize", "done");
+	widget.switchToImplementing(IMPLEMENTER, "implementing", "xhigh");
+	assert.match(strip(current().render(100)[FIRST_BODY_ROW]), /✗ Plan.*✓ Synthesize.*[◐◓◑◒] Implement.*○ Verify/, "a phase with a failed row is ✗, a finished one ✓, later ones ○");
+	widget.settleRoleRow("Implement", "done");
+	assert.match(strip(current().render(100)[FIRST_BODY_ROW]), / ● Implement/, "nothing working: the active chip shows a dot");
 	widget.stopWidget();
 }
 
-// ── phase band: flat fallback when the theme has no getFgAnsi ─────────────
+// ── phase band: a terminal that reports no colours still shows the active chip ─
 {
-	const { ctx, current } = fakeCtx("tui", TAGGED_THEME);
+	// pi's theme on such a terminal paints every token as the terminal default, so the chips have
+	// no background. The active chip is drawn in ink, which is reverse video and needs no colour.
+	const { ctx, current } = fakeCtx("tui", PLAIN_THEME);
 	const widget = new MoaProgressWidget(ctx, () => CONTEXT_WINDOW);
 	widget.setPhaseModels({ Plan: PROPOSERS, Synthesize: SYNTHESIZER, Implement: IMPLEMENTER, Verify: VERIFIER });
 	widget.startFanout(PROPOSERS);
-	widget.queueRoleRow("Synthesize", SYNTHESIZER);
-	widget.queueRoleRow("Implement", IMPLEMENTER);
-	widget.queueRoleRow("Verify", VERIFIER);
-	widget.setActivePhase("Implement");
+	widget.setActivePhase("Synthesize");
 
 	const lines = current().render(100);
-	assert.equal((lines[1].match(/\x1b\[38;2;\d+;\d+;\d+m/g) ?? []).length, 0, "no shimmer escapes without getFgAnsi");
-	assert.match(lines[1], TEXT_CELL("Implement"), "the active phase falls back to its flat text tone");
-	assert.match(lines[1], DIM_CELL("Plan"), "inactive phases stay dim");
+	const synthesize = runOf(lines[FIRST_BODY_ROW], "Synthesize");
+	assert.ok(synthesize.reverse && synthesize.bold, "the active phase stands out in reverse video");
+	assert.ok(!runOf(lines[FIRST_BODY_ROW], "Plan").reverse, "the others do not");
 	widget.stopWidget();
 }
 
@@ -776,7 +809,7 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	// A 40-column terminal gives each band column only 8 visible columns,
 	// under the 12-column floor.
 	const narrow = current().render(40).map(strip);
-	assert.match(narrow[1], /MODEL/, "below the width floor the band yields and the header moves up");
+	assert.match(narrow[FIRST_BODY_ROW], /MODEL/, "below the width floor the band yields and the header moves up");
 	assert.ok(!narrow.some((l) => l.includes("Synthesize") && l.includes("Verify")), "no band row is drawn");
 
 	// No models seeded: the band has nothing to name, so it stays hidden.
@@ -784,7 +817,7 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	const unnamed = new MoaProgressWidget(bare.ctx, () => CONTEXT_WINDOW);
 	unnamed.startFanout(PROPOSERS);
 	const bareLines = bare.current().render(100).map(strip);
-	assert.match(bareLines[1], /MODEL/, "with no phase models the band is suppressed");
+	assert.match(bareLines[FIRST_BODY_ROW], /MODEL/, "with no phase models the band is suppressed");
 	widget.stopWidget();
 	unnamed.stopWidget();
 }
@@ -800,8 +833,12 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	widget.queueRoleRow("Implement", IMPLEMENTER);
 	widget.queueRoleRow("Verify", VERIFIER);
 
-	const modelRow = strip(current().render(100)[2]);
+	const modelRow = strip(current().render(100)[FIRST_BODY_ROW + 1]);
 	assert.match(modelRow, /5 proposers/, "over-crowded proposer names collapse to a count");
+
+	// Names that fit the chip are listed instead.
+	widget.setPhaseModels({ Plan: PROPOSERS, Synthesize: SYNTHESIZER, Implement: IMPLEMENTER, Verify: VERIFIER });
+	assert.match(strip(current().render(140)[FIRST_BODY_ROW + 1]), /■■ claude-opus-4 · gpt-5 /, "proposers that fit are named, joined with ·");
 	widget.stopWidget();
 }
 
@@ -810,7 +847,7 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	const { widget, current } = makeWidget();
 	widget.startFanout(PROPOSERS, [], 1);
 
-	let lines = current().render(100).map(strip);
+	let lines = current().render(120).map(strip);
 	const first = lines.find((line) => line.includes("anthropic/claude-opus-4"));
 	const second = lines.find((line) => line.includes("openai/gpt-5"));
 	assert.ok(first?.includes("exploring"), "the first slot starts working");
@@ -819,7 +856,7 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	assert.ok(second?.includes("queued"), "the unassigned slot is queued");
 
 	widget.update(1, "working");
-	lines = current().render(100).map(strip);
+	lines = current().render(120).map(strip);
 	const promoted = lines.find((line) => line.includes("openai/gpt-5"));
 	assert.ok(promoted?.includes("exploring"), "a pool-start transition promotes the queued slot");
 	assert.ok(!promoted?.includes("○"), "a promoted slot no longer renders as queued");
@@ -836,10 +873,11 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	widget.queueRoleRow("Verify", VERIFIER);
 
 	const lines = current().render(100).map(strip);
-	const indexOf = (text) => lines.findIndex((l) => l.includes(text));
-	assert.ok(indexOf("── Plan ") < indexOf("── Synthesize "), "headings render in phase order");
-	assert.ok(indexOf("── Synthesize ") < indexOf("── Implement "), "headings render in phase order");
-	assert.ok(indexOf("── Implement ") < indexOf("── Verify "), "headings render in phase order");
+	const heading = (name) => headingIndex(lines, name);
+	assert.ok(heading("PLAN") !== -1 && heading("PLAN") < heading("SYNTHESIZE"), "headings render in phase order");
+	assert.ok(heading("SYNTHESIZE") < heading("IMPLEMENT"), "headings render in phase order");
+	assert.ok(heading("IMPLEMENT") < heading("VERIFY"), "headings render in phase order");
+	assert.ok(blank(lines[heading("SYNTHESIZE") - 1]), "a blank row separates phase groups");
 
 	const queuedSynth = lines.find((l) => l.includes("google/gemini-3-pro"));
 	assert.ok(queuedSynth, "the queued synthesizer row renders before it starts");
@@ -871,14 +909,19 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 		assert.notEqual(index, -1, `expected a rendered line containing ${JSON.stringify(text)}`);
 		return index;
 	};
-	assert.ok(indexOf("── Plan ") < indexOf("✓ anthropic/claude-opus-4"), "the proposer sits under Plan");
-	assert.ok(indexOf("── Synthesize ") < indexOf("adjudicating proposed plans"), "the synthesizer sits under Synthesize");
-	assert.ok(indexOf("── Implement ") < indexOf("implementing plan"), "the implementer sits under Implement");
-	assert.ok(indexOf("── Verify ") < indexOf("verifying implementation"), "the verifier sits under Verify");
+	const heading = (name) => {
+		const index = headingIndex(lines, name);
+		assert.notEqual(index, -1, `expected the ${name} heading`);
+		return index;
+	};
+	assert.ok(heading("PLAN") < indexOf("✓ anthropic/claude-opus-4"), "the proposer sits under Plan");
+	assert.ok(heading("SYNTHESIZE") < indexOf("adjudicating proposed plans"), "the synthesizer sits under Synthesize");
+	assert.ok(heading("IMPLEMENT") < indexOf("implementing plan"), "the implementer sits under Implement");
+	assert.ok(heading("VERIFY") < indexOf("verifying implementation"), "the verifier sits under Verify");
 	assert.ok(
-		indexOf("✓ anthropic/claude-opus-4") < indexOf("── Synthesize ") &&
-		indexOf("adjudicating proposed plans") < indexOf("── Implement ") &&
-		indexOf("implementing plan") < indexOf("── Verify "),
+		indexOf("✓ anthropic/claude-opus-4") < heading("SYNTHESIZE") &&
+		indexOf("adjudicating proposed plans") < heading("IMPLEMENT") &&
+		indexOf("implementing plan") < heading("VERIFY"),
 		"phase groups render in Plan → Synthesize → Implement → Verify order",
 	);
 	assert.equal(lines[indexOf("implementing plan")].includes("✓"), false, "the working implementer row spins rather than ticks");
@@ -889,7 +932,7 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	widget.updateRoleOutput("Verify", 10_300, 0);
 	widget.settleRoleRow("Verify", "done");
 	const settled = current().render(140).map(strip);
-	const verifyRow = settled[settled.findIndex((l) => l.includes("── Verify ")) + 1];
+	const verifyRow = settled[headingIndex(settled, "VERIFY") + 1];
 	assert.match(verifyRow, /✓ openai\/gpt-5/, "the settled verifier row shows a tick");
 	assert.match(verifyRow, /done \(10\.3k tokens\)/);
 	widget.stopWidget();
@@ -925,7 +968,7 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 {
 	const LEVELS = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 	const refs = LEVELS.map((lvl, i) => ({ provider: "p", id: `slot${i}-${lvl}` }));
-	const { ctx, current } = fakeCtx("tui", HUE_THEME);
+	const { ctx, current } = fakeCtx("tui", CODED_THEME);
 	const widget = new MoaProgressWidget(ctx, () => CONTEXT_WINDOW);
 	widget.startFanout(refs, LEVELS);
 	const component = current();
@@ -945,7 +988,7 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 
 // ── MONITOR meter: an unknown thinking level falls back to accent ─────────
 {
-	const { ctx, current } = fakeCtx("tui", HUE_THEME);
+	const { ctx, current } = fakeCtx("tui", CODED_THEME);
 	const widget = new MoaProgressWidget(ctx, () => CONTEXT_WINDOW);
 	widget.startFanout([{ provider: "p", id: "unknown-level" }]); // no thinking supplied
 	const component = current();
@@ -961,7 +1004,7 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 // ── MONITOR meter: the same model in two slots keeps distinct hues ────────
 {
 	const SAME = { provider: "anthropic", id: "claude-opus-4" };
-	const { ctx, current } = fakeCtx("tui", HUE_THEME);
+	const { ctx, current } = fakeCtx("tui", CODED_THEME);
 	const widget = new MoaProgressWidget(ctx, () => CONTEXT_WINDOW);
 	widget.startFanout([SAME, SAME], ["low", "max"]);
 	const component = current();
@@ -978,7 +1021,7 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 // ── MONITOR meter: a settled row keeps its hue under trace dimming ────────
 {
 	const refs = [{ provider: "p", id: "settle-high" }, { provider: "p", id: "still-low" }];
-	const { ctx, current } = fakeCtx("tui", HUE_THEME);
+	const { ctx, current } = fakeCtx("tui", CODED_THEME);
 	const widget = new MoaProgressWidget(ctx, () => CONTEXT_WINDOW);
 	widget.startFanout(refs, ["high", "low"]);
 	const component = current();
@@ -988,15 +1031,18 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 
 	const line = component.render(120).find((l) => strip(l).includes("settle-high"));
 	assert.ok(meterHueCodes(line).includes(94), "a settled row keeps its thinking hue on its frozen trace");
-	// The settled trace is dimmed: its coloured cells are wrapped in SGR 2 … 22,
-	// so the hue escape sits inside the dim wrapper rather than being replaced.
-	assert.match(line, /\x1b\[2m\x1b\[94m[\u2840-\u28ff]/, "settled meter cells stay dimmed under their hue");
+	// The settled trace is dimmed: its coloured cells carry SGR 2 as well as the hue, so the
+	// dimming sits on top of the hue rather than replacing it.
+	assert.ok(
+		runs(line).some((run) => run.dim && run.fg === THINKING_HUE.high && /[\u2840-\u28ff]/.test(run.text)),
+		"settled meter cells stay dimmed under their hue",
+	);
 	widget.stopWidget();
 }
 
 // ── MONITOR meter: idle cells stay dim even under a thinking hue ──────────
 {
-	const { ctx, current } = fakeCtx("tui", HUE_THEME);
+	const { ctx, current } = fakeCtx("tui", CODED_THEME);
 	const widget = new MoaProgressWidget(ctx, () => CONTEXT_WINDOW);
 	widget.startFanout([{ provider: "p", id: "high-row" }], ["high"]);
 	const component = current();
@@ -1007,10 +1053,11 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	const line = component.render(120).find((l) => strip(l).includes("high-row"));
 	const codes = meterHueCodes(line);
 	assert.ok(codes.includes(94), "generating cells take the high hue");
-	assert.ok(codes.includes(2), "the leading idle cell is rendered dim, not tinted");
-	// The idle glyph (⢀, U+2840) carries the dim escape; the hue never paints it.
-	assert.match(line, /\x1b\[2m\u2880/, "an idle MONITOR cell stays dim under a hued row");
-	assert.doesNotMatch(line, /\x1b\[94m\u2880/, "the thinking hue is never applied to an idle cell");
+	assert.ok(codes.includes(CODE.dim), "the leading idle cell is rendered dim, not tinted");
+	// The idle glyph (⢀, U+2880) is painted in pi's dim; the hue never paints it.
+	const idleRuns = runs(line).filter((run) => run.text.includes("\u2880"));
+	assert.ok(idleRuns.length > 0 && idleRuns.every((run) => run.fg === CODE.dim), "an idle MONITOR cell stays dim under a hued row");
+	assert.ok(!idleRuns.some((run) => run.fg === THINKING_HUE.high), "the thinking hue is never applied to an idle cell");
 	widget.stopWidget();
 }
 
@@ -1039,7 +1086,7 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 
 // ── replaceProposerModel: points a settled row at a new model, clears it ──
 {
-	const { ctx, state, current } = fakeCtx("tui", HUE_THEME);
+	const { ctx, state, current } = fakeCtx("tui", CODED_THEME);
 	const seen = { closeStacked: 0 };
 	const widget = new MoaProgressWidget(ctx, () => CONTEXT_WINDOW, {
 		closeStacked: () => {
@@ -1116,11 +1163,12 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	const PROVIDER_ERROR = '400: {"message":"Provider returned error","code":400,"metadata":{"raw":"{\\"error\\":{\\"message\\":\\"Internal Server Error\\",\\"code\\":500}}","provider_name":"Minimax"}}';
 	// The gutter marks the first wrapped line; the rest hang under it. Joining on
 	// nothing and dropping spaces recovers the payload across a mid-token break.
+	// The rail and the gap take two columns, the status gutter two more, and the `↳ ` two after that.
 	const errorBlock = (lines) => {
 		const start = lines.findIndex((l) => l.includes(`↳ ${PROVIDER_ERROR.slice(0, 12)}`));
 		if (start === -1) return [];
-		const block = [lines[start].replace(/^\s*↳ /, "")];
-		for (let i = start + 1; i < lines.length && /^ {6}\S/.test(lines[i]); i++) block.push(lines[i].trim());
+		const block = [lines[start].replace(/^▌\s*↳ /, "").trim()];
+		for (let i = start + 1; i < lines.length && /^▌ {5}\S/.test(lines[i]); i++) block.push(lines[i].slice(1).trim());
 		return block;
 	};
 
@@ -1171,14 +1219,16 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 
 	const roomy = component.render(100).map(strip);
 	// Rows are padded to the table body, so the trailing run of spaces is expected.
-	const DETAIL_LINE = /^\s+(↳ )?P+…? *$/;
+	const DETAIL_LINE = /^▌\s+(↳ )?P+…? *$/;
 	const detailLines = (lines) => lines.filter((l) => DETAIL_LINE.test(l)).length;
 	assert.ok(detailLines(roomy) > 1, "a roomy terminal shows the wrapped error");
 	assert.ok(roomy.some((l) => l.includes("↳ read  a.ts")), "and still shows live tool activity");
 
-	component.tui.terminal.rows = 16;
+	// 19 rows leave the table two rows past its panel, header, footer, agents and heading.
+	component.tui.terminal.rows = 19;
 	const tight = component.render(100).map(strip);
 	assert.ok(detailLines(tight) >= 1, "error detail claims budget before live activity when space is tight");
+	assert.ok(!tight.some((l) => l.includes("↳ read  a.ts")), "and live activity gives way to it");
 	assert.ok(tight.some((l) => l.includes("esc cancel")), "the footer must survive");
 	assert.ok(tight.some((l) => l.includes("openai/gpt-5")), "and so must every agent row");
 
@@ -1193,15 +1243,13 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	widget.stopWidget();
 }
 
-// ── minimal fan-out header: shared truecolor fixture ────────────────────
-const TRUECOLOR_THEME = {
-	fg: (color, text) => `\x1b[${TAG_CODES[color] ?? 3}m${text}\x1b[0m`,
-	bold: (text) => `\x1b[9m${text}\x1b[29m`,
-	getFgAnsi: (color) => (color === "dim" ? "\x1b[38;2;20;30;40m" : "\x1b[38;2;120;130;140m"),
+// ── minimal fan-out header: shared fixture ──────────────────────────────
+/** A phase heading row, plain or drawn as the active chip. */
+const headingLine = (lines, phase) => {
+	const index = headingIndex(lines.map(strip), phase.toUpperCase());
+	return index === -1 ? undefined : lines[index];
 };
-const truecolorCount = (text) => (text.match(/\x1b\[38;2;\d+;\d+;\d+m/g) ?? []).length;
-const headingLine = (lines, phase) => lines.find((line) => strip(line).includes(`── ${phase} `));
-function makeHeaderWidget(theme = TAGGED_THEME, minimalFanoutHeader, extraCallbacks = {}) {
+function makeHeaderWidget(theme = CODED_THEME, minimalFanoutHeader, extraCallbacks = {}) {
 	const { ctx, state, current } = fakeCtx("tui", theme);
 	const callbacks = minimalFanoutHeader === undefined
 		? extraCallbacks
@@ -1221,10 +1269,9 @@ function makeHeaderWidget(theme = TAGGED_THEME, minimalFanoutHeader, extraCallba
 	Date.now = () => 50_000;
 	let implicit;
 	let explicit;
-	let truecolor;
 	try {
-		implicit = makeHeaderWidget(TAGGED_THEME);
-		explicit = makeHeaderWidget(TAGGED_THEME, false);
+		implicit = makeHeaderWidget(CODED_THEME);
+		explicit = makeHeaderWidget(CODED_THEME, false);
 		assert.equal(implicit.widget.minimalFanoutHeader, false, "the setting defaults to false");
 		assert.equal(explicit.widget.minimalFanoutHeader, false);
 		assert.deepEqual(
@@ -1233,32 +1280,30 @@ function makeHeaderWidget(theme = TAGGED_THEME, minimalFanoutHeader, extraCallba
 			"explicit false must render the same bytes as the missing setting",
 		);
 
-		truecolor = makeHeaderWidget(TRUECOLOR_THEME, false);
-		const lines = truecolor.current().render(100);
-		const planHeading = headingLine(lines, "Plan");
+		const planHeading = headingLine(explicit.current().render(100), "Plan");
 		assert.ok(planHeading, "the default Plan heading renders");
-		assert.equal(truecolorCount(planHeading), 0, "the default phase heading does not shimmer");
+		assert.match(strip(planHeading), /^▌ PLAN\s*$/, "the default phase heading is plain: the band carries the active chip");
+		assert.ok(!runOf(planHeading, "PLAN").reverse, "and is not drawn as a chip");
 	} finally {
 		implicit?.widget.stopWidget();
 		explicit?.widget.stopWidget();
-		truecolor?.widget.stopWidget();
 		Date.now = originalNow;
 	}
 }
 
 // ── minimal fan-out header: remove the band and free exactly three rows ───
 {
-	const standard = makeHeaderWidget(TAGGED_THEME, false);
-	const minimal = makeHeaderWidget(TAGGED_THEME, true);
+	const standard = makeHeaderWidget(CODED_THEME, false);
+	const minimal = makeHeaderWidget(CODED_THEME, true);
 	try {
 		standard.current().tui.terminal.rows = 40;
 		minimal.current().tui.terminal.rows = 40;
 		const standardLines = standard.current().render(100).map(strip);
 		const minimalLines = minimal.current().render(100).map(strip);
-		assert.equal(minimalLines[0], standardLines[0], "the title border stays in place");
-		assert.match(minimalLines[1], /MODEL/, "the column header moves to the first row below the title");
-		assert.match(minimalLines[2], /── Plan/, "the table heading moves up with the header");
-		assert.ok(!minimalLines.some((line) => [...line].some((char) => CHEVRONS.has(char))), "the phase band chevrons are hidden");
+		assert.equal(minimalLines[TITLE_ROW], standardLines[TITLE_ROW], "the title stays in place");
+		assert.match(minimalLines[FIRST_BODY_ROW], /MODEL/, "the column header moves to the first row below the title");
+		assert.equal(headingIndex(minimalLines, "PLAN"), FIRST_BODY_ROW + 1, "the table heading moves up with the header");
+		assert.ok(!minimalLines.some((line) => /Synthesize.*Implement.*Verify/.test(line)), "the phase band is hidden");
 		assert.equal(standardLines.length - minimalLines.length, 3, "the hidden band and rule free three rows when there is no sub-row demand");
 	} finally {
 		standard.widget.stopWidget();
@@ -1266,78 +1311,61 @@ function makeHeaderWidget(theme = TAGGED_THEME, minimalFanoutHeader, extraCallba
 	}
 }
 
-// ── minimal fan-out header: only the active heading shimmers ────────────
+// ── minimal fan-out header: only the active heading is the chip ──────────
 {
-	const { widget, current } = makeHeaderWidget(TRUECOLOR_THEME, true);
+	const { widget, current } = makeHeaderWidget(CODED_THEME, true);
 	try {
 		const lines = current().render(100);
-		const plan = headingLine(lines, "Plan");
-		assert.equal(truecolorCount(plan), 4, "only the four-character Plan name shimmers, not the rule");
+		const chip = runOf(headingLine(lines, "Plan"), "PLAN");
+		assert.ok(chip.reverse && chip.bold && chip.fg === CODE.accent, "the active phase's heading is ink on a solid accent chip");
+		assert.match(chip.text, /^ [◐◓◑◒] PLAN $/, "the chip carries the spinner and the name, and no rule");
 		for (const phase of ["Synthesize", "Implement", "Verify"]) {
-			assert.equal(truecolorCount(headingLine(lines, phase)), 0, `${phase} stays dim while Plan is active`);
+			assert.ok(!runOf(headingLine(lines, phase), phase.toUpperCase()).reverse, `${phase} stays a plain heading while Plan is active`);
 		}
-		assert.ok(lines.filter((line) => !strip(line).includes("── ")).every((line) => truecolorCount(line) === 0), "no other line shimmers");
 
 		widget.setActivePhase("Implement");
 		const moved = current().render(100);
-		assert.equal(truecolorCount(headingLine(moved, "Implement")), 9, "the sweep covers the Implement name only");
-		assert.equal(truecolorCount(headingLine(moved, "Plan")), 0, "the former active heading stops shimmering");
+		assert.ok(runOf(headingLine(moved, "Implement"), "IMPLEMENT").reverse, "the chip moves to the active phase");
+		assert.ok(!runOf(headingLine(moved, "Plan"), "PLAN").reverse, "the former active heading is plain again");
 
 		widget.setActivePhase(undefined);
 		const unlit = current().render(100);
 		for (const phase of ["Plan", "Synthesize", "Implement", "Verify"]) {
-			assert.equal(truecolorCount(headingLine(unlit, phase)), 0, "no heading shimmers when there is no active phase");
+			assert.ok(!runOf(headingLine(unlit, phase), phase.toUpperCase()).reverse, "no heading is a chip when there is no active phase");
 		}
 	} finally {
 		widget.stopWidget();
 	}
 }
 
-// ── minimal fan-out header: the whole heading sweep animates across frames ─
+// ── minimal fan-out header: the chip's spinner turns while work is in flight ─
 {
-	const originalNow = Date.now;
-	const t0 = originalNow();
-	Date.now = () => t0;
-	let widget;
+	const { widget, current } = makeHeaderWidget(CODED_THEME, true);
 	try {
-		const fixture = makeHeaderWidget(TRUECOLOR_THEME, true);
-		widget = fixture.widget;
-		Date.now = () => t0 + 500;
-		const first = headingLine(fixture.current().render(100), "Plan");
-		Date.now = () => t0 + 1_000;
-		const second = headingLine(fixture.current().render(100), "Plan");
-		const colors = (line) => (line.match(/\x1b\[38;2;\d+;\d+;\d+m/g) ?? []).join("");
-		assert.notEqual(colors(first), colors(second), "the shimmer colors change between frames");
-		assert.equal(strip(first), strip(second), "the heading text stays fixed during the animation");
-	} finally {
-		widget?.stopWidget();
-		Date.now = originalNow;
-	}
-}
+		const component = current();
+		const first = strip(headingLine(component.render(100), "Plan"));
+		component.spinFrame = 1; // one tick of the table's ticker
+		const second = strip(headingLine(component.render(100), "Plan"));
+		assert.notEqual(first, second, "the spinner advances with the ticker");
+		assert.equal(first.replace(/[◐◓◑◒]/, ""), second.replace(/[◐◓◑◒]/, ""), "the heading text stays fixed");
 
-// ── minimal fan-out header: flat fallback without truecolor ─────────────
-{
-	const { widget, current } = makeHeaderWidget(TAGGED_THEME, true);
-	try {
-		const lines = current().render(100);
-		const plan = headingLine(lines, "Plan");
-		assert.equal((plan.match(/\x1b\[1m/g) ?? []).length, 1, "the active phase name uses one flat text-tone run");
-		assert.match(strip(plan), /^\s*── Plan ─/);
-		assert.equal(lines.reduce((sum, line) => sum + truecolorCount(line), 0), 0, "the fallback has no truecolor escapes");
-		assert.match(headingLine(lines, "Synthesize"), /\x1b\[2m── Synthesize /, "inactive headings stay dim");
+		widget.update(0, "done");
+		widget.update(1, "done");
+		assert.match(strip(headingLine(component.render(100), "Plan")), /^▌ +● PLAN\s*$/, "with nothing working the chip shows a dot");
 	} finally {
 		widget.stopWidget();
 	}
 }
 
-// ── minimal fan-out header: custom phase labels keep their shimmer ───────
+// ── minimal fan-out header: custom phase labels name the chip ────────────
 {
-	const { widget, current } = makeHeaderWidget(TRUECOLOR_THEME, true, { phaseLabels: { Plan: "Opinion" } });
+	const { widget, current } = makeHeaderWidget(CODED_THEME, true, { phaseLabels: { Plan: "Opinion" } });
 	try {
 		const lines = current().render(100);
 		const opinion = headingLine(lines, "Opinion");
 		assert.ok(opinion, "the display label replaces the internal phase name");
-		assert.equal(truecolorCount(opinion), 7, "the custom phase name shimmers, prefix and rule stay flat");
+		assert.ok(runOf(opinion, "OPINION").reverse, "and the chip carries it");
+		assert.equal(headingLine(lines, "Plan"), undefined, "the internal name never shows");
 	} finally {
 		widget.stopWidget();
 	}
@@ -1346,22 +1374,18 @@ function makeHeaderWidget(theme = TAGGED_THEME, minimalFanoutHeader, extraCallba
 // ── minimal fan-out header: freed rows go to activity and previews ───────
 {
 	const renderSubRows = (minimalFanoutHeader) => {
-		const { ctx, current, widget } = (() => {
-			const fixture = fakeCtx("tui", TAGGED_THEME);
-			return {
-				ctx: fixture.ctx,
-				current: fixture.current,
-				widget: new MoaProgressWidget(fixture.ctx, () => CONTEXT_WINDOW, { minimalFanoutHeader }, PLAN_NAME),
-			};
-		})();
+		const fixture = fakeCtx("tui", CODED_THEME);
+		const widget = new MoaProgressWidget(fixture.ctx, () => CONTEXT_WINDOW, { minimalFanoutHeader }, PLAN_NAME);
 		widget.setPhaseModels({ Plan: PROPOSERS });
 		widget.startFanout(PROPOSERS);
 		widget.updateActivity(0, "read first.ts");
 		widget.updateActivity(1, "read second.ts");
 		widget.updateTranscript(0, [assistantMessage("first line\nsecond line\nthird line\nfourth line")]);
 		widget.updateTranscript(1, [assistantMessage("one\ntwo\nthree\nfour")]);
-		current().tui.terminal.rows = 20;
-		return { widget, lines: current().render(100).map(strip) };
+		// 24 rows: the table may take 15; with the band, its rule, the panel and the two agents
+		// under their heading, two are left for sub-rows. Without the band, five.
+		fixture.current().tui.terminal.rows = 24;
+		return { widget, lines: fixture.current().render(100).map(strip) };
 	};
 	const standard = renderSubRows(false);
 	const minimal = renderSubRows(true);
@@ -1379,13 +1403,13 @@ function makeHeaderWidget(theme = TAGGED_THEME, minimalFanoutHeader, extraCallba
 
 // ── minimal fan-out header: narrow headings fit every terminal width ─────
 {
-	const { widget, current } = makeHeaderWidget(TRUECOLOR_THEME, true);
+	const { widget, current } = makeHeaderWidget(CODED_THEME, true);
 	try {
 		widget.updateActivity(0, "read src/a/very/long/path/to/file.ts");
 		widget.updateTranscript(0, [assistantMessage(`preview ${"x".repeat(100)}`)]);
 		const narrow = current().render(40);
-		assert.match(strip(narrow[1]), /MODEL/);
-		assert.equal(truecolorCount(headingLine(narrow, "Plan")), 4, "a 40-column render still shimmers only the Plan name");
+		assert.match(strip(narrow[FIRST_BODY_ROW]), /MODEL/);
+		assert.ok(runOf(headingLine(narrow, "Plan"), "PLAN").reverse, "a 40-column render still draws the Plan chip");
 		for (let width = 20; width <= 140; width++) {
 			const rendered = current().render(width);
 			const widths = new Set(rendered.map(visibleWidth));
@@ -1395,6 +1419,71 @@ function makeHeaderWidget(theme = TAGGED_THEME, minimalFanoutHeader, extraCallba
 	} finally {
 		widget.stopWidget();
 	}
+}
+
+// ── footer: partial cost, waiting time, and the rail while the user is asked ─
+{
+	const { widget, current } = makeWidget();
+	widget.startFanout(PROPOSERS, [], 1);
+	const footer = () => current().render(100).at(-2);
+	/** The rail's colour: the first run of every row. */
+	const rail = () => runs(current().render(100)[TITLE_ROW])[0];
+
+	assert.match(strip(footer()), /total cost \$0\.000\* · total /, "a started row with no reported cost makes the total partial");
+	widget.updateUsage(0, 10_000, 1, 0, 0.25);
+	assert.match(strip(footer()), /total cost \$0\.250 · total /, "a queued row has spent nothing, so it does not");
+	widget.update(1, "working");
+	assert.match(strip(footer()), /total cost \$0\.250\* · total /, "until it starts");
+
+	assert.equal(rail().fg, CODE.mdHeading, "the rail is lit while agents work");
+	widget.pauseElapsed(Date.now() - 2_000);
+	assert.equal(widget.isWaitingForUser(), true);
+	assert.equal(rail().fg, CODE.borderMuted, "the rail dims while a prompt waits on the user");
+	assert.match(strip(footer()), /total 0:00 \(\+0:02 waiting\)/, "the time spent waiting shows beside the run's total, which leaves it out");
+	assert.equal(runOf(footer(), "waiting").fg, CODE.warning, "in the warning colour while the wait lasts");
+	widget.resumeElapsed();
+	assert.ok(widget.totalWaitingMs() >= 2_000, "the waited time is kept");
+	assert.equal(rail().fg, CODE.mdHeading, "the rail lights again when the run resumes");
+	assert.equal(runOf(footer(), "waiting").fg, CODE.dim, "and the waited time stays, dimmed");
+	widget.stopWidget();
+}
+
+// ── agent text is drawn as text, and a cancelling agent still reads as running ─
+{
+	const { widget, current } = makeWidget();
+	widget.startFanout(PROPOSERS);
+	widget.updateActivity(0, "bash  echo \x1b[31mred\x1b[0m\tdone");
+	widget.update(1, "error", "line one\nline two \x1b]8;;https://x.test\x07link\x1b]8;;\x07");
+	const lines = current().render(140);
+	assert.ok(!lines.some((line) => line.includes("\x1b[31m")), "an agent's colour codes never reach the terminal");
+	assert.ok(!lines.some((line) => line.includes("\x1b]8;")), "nor do its hyperlinks");
+	const text = lines.map(strip);
+	assert.ok(text.some((line) => line.includes("↳ bash  echo red done")), "the activity keeps its words; a tab becomes a space");
+	assert.ok(text.some((line) => line.includes("line one line two link")), "a multi-line error reads as one line");
+
+	widget.update(0, "cancelling");
+	const cancelling = current().render(140).map(strip);
+	const row = cancelling.find((line) => line.includes("anthropic/claude-opus-4"));
+	assert.match(row, /^▌ [◐◓◑◒] anthropic\/claude-opus-4/, "a cancelling agent keeps its spinner until it settles");
+	assert.match(row, /cancelling/);
+	assert.ok(cancelling.some((line) => line.includes("↳ bash")), "and its activity row");
+	widget.stopWidget();
+}
+
+// ── a frame that cannot be drawn says so instead of throwing ─────────────
+{
+	// The table is redrawn every tick for the whole run; an exception out of render() would take
+	// pi's render loop with it. A theme pi cannot resolve stands in for any drawing failure.
+	const broken = { colors: {}, getColorMode: () => { throw new Error("no colour mode"); } };
+	const { ctx, current } = fakeCtx("tui", broken);
+	const widget = new MoaProgressWidget(ctx, () => CONTEXT_WINDOW, {}, PLAN_NAME);
+	widget.startFanout(PROPOSERS);
+	let lines;
+	assert.doesNotThrow(() => { lines = current().render(80); }, "render() never throws");
+	assert.equal(lines.length, 1, "one line takes the table's place");
+	assert.match(strip(lines[0]), /^MoA Fusion: the progress table could not be drawn \(no colour mode\)/, "and names what went wrong");
+	assert.ok(visibleWidth(lines[0]) <= 80, "inside the width pi gave it");
+	widget.stopWidget();
 }
 
 console.log("MoA progress widget tests passed.");
