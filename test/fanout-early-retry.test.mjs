@@ -19,6 +19,7 @@ const { runFanoutPhase } = await import("../src/moa/fanout.ts");
 const { PROPOSER_RETRY_HEADER } = await import("../src/moa/planlessRetry.ts");
 const { CancelRun } = await import("../src/runtime/cancelRun.ts");
 const { MoaProgressWidget } = await import("../src/ui/moaProgressWidget.ts");
+const { customForSelect } = await import("./helpers/select-dialog.mjs");
 
 const refs = ["a", "b", "c", "d"].map((id) => ({ provider: "test", id }));
 const resultMessage = (text) => ({ role: "assistant", stopReason: "stop", content: [{ type: "text", text }] });
@@ -88,6 +89,10 @@ function createScenario({ proposerRefs = refs.slice(0, 3), maxConcurrency = 3, s
 		cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 	}));
 	let table;
+	const select = async (prompt, choices) => {
+		selections.push({ prompt, choices });
+		return selectAnswer?.(prompt, choices) ?? choices[1];
+	};
 	const ctx = {
 		mode: "tui",
 		hasUI: true,
@@ -104,13 +109,11 @@ function createScenario({ proposerRefs = refs.slice(0, 3), maxConcurrency = 3, s
 				table = factory ? factory(tui, theme) : undefined;
 			},
 			notify: (message, type) => notices.push({ message, type }),
-			select: async (prompt, choices) => {
-				selections.push({ prompt, choices });
-				return selectAnswer?.(prompt, choices) ?? choices[1];
-			},
-			// The replacement picker is a generated dialog mounted through ui.custom; stand in
-			// for it by resolving the outcome its component would have handed pi.
-			custom: async () => ({ ok: true, value: pickedRef }),
+			select,
+			// The cancelled-slot prompt is the generated select dialog, answered by `select`. The
+			// replacement picker is a generated dialog too; stand in for it by resolving the
+			// outcome its component would have handed pi.
+			custom: customForSelect(select, { fallback: async () => ({ ok: true, value: pickedRef }) }),
 		},
 	};
 	const widget = new MoaProgressWidget(ctx, (ref) => ctx.modelRegistry.find(ref.provider, ref.id)?.contextWindow, {}, "early-retry-test");

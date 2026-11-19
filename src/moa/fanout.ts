@@ -16,6 +16,7 @@ import { runWidgetFanout, type WidgetFanoutOptions, type WidgetFollowUp } from "
 import { buildProposerRetryTask, buildProposerTask, looksLikePlan } from "./planlessRetry.ts";
 import { modelExtensionOptions, resolveContextWindow } from "./modelRuntime.ts";
 import type { MoaRunContext, MoaRunHost, SucceededProposal } from "./runContext.ts";
+import { selectPrompt } from "../ui/selectPrompt.ts";
 
 export type FanoutPhaseResult =
 	| { status: "continue"; succeeded: SucceededProposal[]; observe: ObserveSession; previousObserveSession: ObserveSession | undefined }
@@ -153,9 +154,11 @@ export async function runFanoutPhase(options: FanoutPhaseOptions): Promise<Fanou
 		for (const index of cancelledSlots) {
 			while (true) {
 				const label = modelRefLabel(proposers[index]);
-				const choice = await ctx.ui.select(
+				const choice = await selectPrompt(
+					ctx,
 					`Proposer ${index + 1} (${label}) was cancelled — what next?`,
 					["Select a different model", "Continue without this proposer"],
+					{ escNote: "Esc continues without this proposer.", cancelHint: "Continue without this proposer." },
 				);
 				if (choice !== "Select a different model") break;
 				const picked = await showModelThinkingPicker(

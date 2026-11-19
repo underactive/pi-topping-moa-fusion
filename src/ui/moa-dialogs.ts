@@ -120,6 +120,8 @@ function showDialog<T>(
 	keys: DialogKeys,
 	build: (done: (result: T) => void) => ReactNode,
 	options: OpenTuiDialogOptions<T>,
+	/** Extra `ui.custom` options pi ignores, such as a `SelectPromptTag`. */
+	tag?: object,
 ): Promise<T> {
 	let keybindings: DialogKeybindings | undefined;
 	const custom: ExtensionContext["ui"]["custom"] = (factory, customOptions) => ctx.ui.custom(
@@ -130,7 +132,7 @@ function showDialog<T>(
 				? component.then((ready) => followKeybindings(ready, keybindings, keys))
 				: followKeybindings(component, keybindings, keys);
 		},
-		customOptions,
+		tag ? ({ ...customOptions, ...tag } as typeof customOptions) : customOptions,
 	);
 	return showOpenTuiDialog<T>({ mode: ctx.mode, ui: { custom } }, (done) => withKeyLabels(build(done), keybindings, keys), options);
 }
@@ -720,14 +722,41 @@ export async function openWorkingOverlayDialog(
 	}
 }
 
-// ── Verification decision (ctx.ui.select stand-in) ───────────────────────────
+// ── Select prompt (ctx.ui.select stand-in) ──────────────────────────────────
 
-/** Generated `ctx.ui.select` mirror, for the post-verification decision. */
+/** What a select prompt's footer says Esc and Cancel do: the highlighted option, then `escNote`. */
+export interface SelectPromptCopy {
+	/** The sentence after the highlighted option, e.g. "Esc cancels /mf-spec; nothing is saved." */
+	escNote: string;
+	/** The Cancel button's hint, e.g. "Cancel /mf-spec; nothing is saved." */
+	cancelHint: string;
+}
+
+/**
+ * The `ui.custom` option naming what a select prompt asks. pi ignores it; a host or test that
+ * answers the prompt without drawing it reads the exact title and options from it.
+ */
+export interface SelectPromptTag {
+	selectPrompt: { title: string; options: string[] };
+}
+
+/** The columns a select prompt's body has for its text: the dialog's width less its rail and padding. */
+export function selectPromptBodyWidth(terminalColumns: number = process.stdout.columns ?? 80): number {
+	return Math.min(DIALOG_WIDTH.select, terminalColumns) - 4;
+}
+
+/**
+ * Generated `ctx.ui.select` mirror: the prompt (first line the heading, the rest its body),
+ * one row per option, Select / Cancel. Resolves the chosen option, or undefined on Esc or
+ * Cancel. If the dialog cannot be drawn, the failure is reported and pi's own select asks instead.
+ */
 export async function openExtensionSelectDialog(
 	ctx: ExtensionContext,
 	title: string,
 	options: string[],
+	copy: SelectPromptCopy,
 ): Promise<string | undefined> {
+	const tag: SelectPromptTag = { selectPrompt: { title, options: [...options] } };
 	try {
 		return await showDialog<string | undefined>(
 			ctx,
@@ -736,13 +765,16 @@ export async function openExtensionSelectDialog(
 				width: DIALOG_WIDTH.select,
 				title,
 				options,
+				escNote: copy.escNote,
+				cancelHint: copy.cancelHint,
 				onDone: (choice: string | undefined) => done(choice),
 			}),
 			{ title: WAITING, width: DIALOG_WIDTH.select, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
+			tag,
 		);
 	} catch (error) {
-		reportDialogFailure(ctx, "Verification decision", error);
-		return undefined;
+		reportDialogFailure(ctx, "Prompt", error);
+		return ctx.ui.select(title, options);
 	}
 }
 

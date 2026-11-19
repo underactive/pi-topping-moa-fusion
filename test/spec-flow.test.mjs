@@ -15,6 +15,7 @@ import path from "node:path";
 import test, { after } from "node:test";
 import { fileURLToPath } from "node:url";
 import { stripTerminalSequences } from "@earendil-works/pi-tui";
+const { routeSelectPrompts } = await import("./helpers/select-dialog.mjs");
 
 // src/index.ts transitively loads overlays that use TypeScript parameter
 // properties, so re-execute this file under Node's TypeScript transform.
@@ -274,6 +275,7 @@ function createHarness(options = {}) {
 		modelRegistry,
 		ui,
 	};
+	routeSelectPrompts(ctx.ui);
 	const host = {
 		currentThinkingLevel: () => options.thinking ?? "medium",
 		getActiveCancelSession: () => state.activeCancelSession,

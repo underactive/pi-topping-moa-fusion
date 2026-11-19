@@ -51,6 +51,7 @@ import { buildVerifierChain, isKnownUnavailable, type VerifierCandidate } from "
 import { parseVerificationCriteria, sectionBullets, type VerificationCriterion } from "./verificationCriteria.ts";
 import type { MoaRunHost } from "./runContext.ts";
 import { captureImplementationDiff, discoverVerifyScripts, runVerifyScript, type VerifyResult } from "./verifyGate.ts";
+import { selectPrompt, selectPromptBodyWidth, type SelectPromptCopy } from "../ui/selectPrompt.ts";
 
 export type VerificationVerdictValue = "complete" | "partial" | "incomplete" | "cannot-verify";
 
@@ -99,6 +100,8 @@ const MAX_PROMPT_CHECK_LINES = 6;
 const MAX_PROMPT_CHECK_CHARS = 800;
 /** ExtensionSelectorComponent uses Text(..., paddingX=1), reserving one column on each side of its title. */
 const SELECTOR_TITLE_WIDTH_RESERVE = 2;
+/** The footer of the prompts that end in "Skip verification": closing them skips it. */
+const SKIP_VERIFICATION_COPY: SelectPromptCopy = { escNote: "Esc skips verification; the implementation is left as-is.", cancelHint: "Skip verification; the implementation is left as-is." };
 export const VERIFIER_PREFLIGHT_START_TIMEOUT_MS = 90_000;
 
 function oneLineTail(value: string | undefined, maxChars = MAX_FAILURE_SUMMARY_CHARS): string {
@@ -501,7 +504,8 @@ export async function runVerificationDecision(deps: {
 	const { ctx, host, handoff, parsed, scriptResults, failedScripts, plan, report, reportPath, repairsUsed, isTui, widget, finish } = deps;
 	const showFindings = deps.showFindings ?? showVerificationFindings;
 	const pickImplementer = deps.pickImplementer ?? showImplementingModelPicker;
-	const promptWidth = Math.max(20, (process.stdout.columns ?? 80) - SELECTOR_TITLE_WIDTH_RESERVE);
+	// pi's selector takes the terminal's width; the dialog wraps its body to its own.
+	const promptWidth = isTui ? selectPromptBodyWidth() : Math.max(20, (process.stdout.columns ?? 80) - SELECTOR_TITLE_WIDTH_RESERVE);
 	const options = isTui
 		? ["View full findings", "Send verifier findings to the implementer", "Send verifier findings to a different model", "Accept implementation as-is"]
 		: ["Send verifier findings to the implementer", "Accept implementation as-is"];
@@ -520,10 +524,10 @@ export async function runVerificationDecision(deps: {
 		);
 	};
 	while (true) {
-		const selectDecision = () => ctx.ui.select(
-			buildVerificationDecisionPrompt(parsed, scriptResults, reportPath, promptWidth),
-			options,
-		);
+		const selectDecision = () => selectPrompt(ctx, buildVerificationDecisionPrompt(parsed, scriptResults, reportPath, promptWidth), options, {
+			escNote: "Esc closes the prompt, which accepts the implementation as-is.",
+			cancelHint: "Close the prompt; the implementation is accepted as-is.",
+		});
 		const choice = await (widget?.whileWaitingForUser?.(selectDecision) ?? selectDecision());
 		if (choice === "View full findings") {
 			await (widget?.whileWaitingForUser?.(() => showFindings(ctx, report)) ?? showFindings(ctx, report));
@@ -818,13 +822,8 @@ export async function runImplementationVerification(
 		}
 
 		if (outcome.cancelled) {
-			const choice = await (widget?.whileWaitingForUser?.(() => ctx.ui.select(
-				"Verification was cancelled — what next?",
-				["Retry verification", "Skip verification"],
-			)) ?? ctx.ui.select(
-				"Verification was cancelled — what next?",
-				["Retry verification", "Skip verification"],
-			));
+			const ask = () => selectPrompt(ctx, "Verification was cancelled — what next?", ["Retry verification", "Skip verification"], SKIP_VERIFICATION_COPY);
+			const choice = await (widget?.whileWaitingForUser?.(ask) ?? ask());
 			if (choice === "Retry verification") return "retry";
 			ctx.ui.notify("Verification skipped. Implementation left as-is.", "warning");
 			finish("cancelled", { status: "skipped", reportPath: verificationReportPath });
@@ -843,13 +842,8 @@ export async function runImplementationVerification(
 			? ["Choose another verifier model", "Retry verification", "Skip verification"]
 			: ["Retry verification", "Skip verification"];
 		while (true) {
-			const choice = await (widget?.whileWaitingForUser?.(() => ctx.ui.select(
-				`Verification could not complete (${verifierLabel}): ${titleReason}`,
-				options,
-			)) ?? ctx.ui.select(
-				`Verification could not complete (${verifierLabel}): ${titleReason}`,
-				options,
-			));
+			const ask = () => selectPrompt(ctx, `Verification could not complete (${verifierLabel}): ${titleReason}`, options, SKIP_VERIFICATION_COPY);
+			const choice = await (widget?.whileWaitingForUser?.(ask) ?? ask());
 			if (choice === "Choose another verifier model" && ctx.mode === "tui") {
 				const pick = () => pickVerifier(ctx, host.currentThinkingLevel(), "Verification — choose the verifier model");
 				const selection = await (widget?.whileWaitingForUser?.(pick) ?? pick());
@@ -960,13 +954,8 @@ export async function runImplementationVerification(
 				finish("error", { status: "inconclusive", reportPath: verificationReportPath });
 				return;
 			}
-			const choice = await (widget?.whileWaitingForUser?.(() => ctx.ui.select(
-				"The verifier produced no parseable verdict — what next?",
-				["Retry verification", "Skip verification"],
-			)) ?? ctx.ui.select(
-				"The verifier produced no parseable verdict — what next?",
-				["Retry verification", "Skip verification"],
-			));
+			const ask = () => selectPrompt(ctx, "The verifier produced no parseable verdict — what next?", ["Retry verification", "Skip verification"], SKIP_VERIFICATION_COPY);
+			const choice = await (widget?.whileWaitingForUser?.(ask) ?? ask());
 			if (choice === "Retry verification") continue;
 			ctx.ui.notify("Verification inconclusive — implementation left as-is.", "warning");
 			finish("error", { status: "inconclusive", reportPath: verificationReportPath });

@@ -15,6 +15,7 @@ if (!process.execArgv.includes("--experimental-transform-types")) {
 }
 
 const { runImplementationVerification, isVerifierStartFailure, formatVerifierFailure } = await import("../src/moa/verification.ts");
+const { routeSelectPrompts } = await import("./helpers/select-dialog.mjs");
 
 assert.equal(isVerifierStartFailure({ cancelled: false, failed: true, exitCode: 1, messageCount: 0 }), true,
 	"a nonzero exit with no messages qualifies for failover");
@@ -98,6 +99,7 @@ function makeEnvironment({ config = {}, hasUI = false, mode = "print", selection
 			},
 		},
 	};
+	routeSelectPrompts(ctx.ui);
 	const widget = {
 		setActivePhase: () => {},
 		switchToVerifying: (_ref, status) => statuses.push(status),

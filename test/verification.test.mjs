@@ -34,6 +34,7 @@ const {
 } = await import("../src/moa/verification.ts");
 const { DEFAULT_MAX_VERIFICATION_REPAIRS, normalizeMaxVerificationRepairs } = await import("../src/config/settings.ts");
 const { discoverVerifyScripts, runVerifyScript } = await import("../src/moa/verifyGate.ts");
+const { routeSelectPrompts } = await import("./helpers/select-dialog.mjs");
 
 // ── parseVerificationVerdict across every verdict + missing ──────────────
 {
@@ -330,8 +331,8 @@ None.
 	assert.match(source, /formatVerifierFailure\(outcome\)/, "failed results use the classified diagnostic");
 	assert.match(
 		source,
-		/promptWidth = Math\.max\(20, \(process\.stdout\.columns \?\? 80\) - SELECTOR_TITLE_WIDTH_RESERVE\)[\s\S]*?ctx\.ui\.select\([\s\S]*?buildVerificationDecisionPrompt\(parsed, scriptResults, reportPath, promptWidth\)/,
-		"the decision dialog uses a fixed-height decision prompt",
+		/promptWidth = isTui \? selectPromptBodyWidth\(\) : Math\.max\(20, \(process\.stdout\.columns \?\? 80\) - SELECTOR_TITLE_WIDTH_RESERVE\)[\s\S]*?selectPrompt\(ctx, buildVerificationDecisionPrompt\(parsed, scriptResults, reportPath, promptWidth\)/,
+		"the decision dialog uses a fixed-height decision prompt, cut to the dialog's body in the TUI and to the terminal elsewhere",
 	);
 	assert.match(
 		source,
@@ -857,6 +858,7 @@ try {
 				select: async () => { selectCalls++; return "Accept implementation as-is"; },
 			},
 		};
+		routeSelectPrompts(ctx.ui);
 		const host = {
 			getActiveProgressWidget: () => undefined,
 			// No session slug: only the handoff knows where the plan was saved.

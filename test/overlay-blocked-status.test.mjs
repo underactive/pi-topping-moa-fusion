@@ -27,6 +27,8 @@ const { showPromptEditor } = await import("../src/ui/promptEditor.ts");
 const { showConflictReview } = await import("../src/ui/conflictOverlay.ts");
 const { showCancelOverlay } = await import("../src/ui/cancelOverlay.ts");
 const { showObserveOverlay } = await import("../src/ui/observeOverlay.ts");
+const { confirmPrompt, selectPrompt } = await import("../src/ui/selectPrompt.ts");
+const { showWorkingOverlay } = await import("../src/ui/workingOverlay.ts");
 const { dialogHarness, KEYS } = await import("./helpers/opentui-dialog.mjs");
 
 // The literal is deliberate: it pins what a terminal user sees, independent of
@@ -62,6 +64,8 @@ for (const [name, run] of [
 	["plan review", (ctx) => showPlanReview(ctx, "# plan", undefined, undefined, false)],
 	["prompt editor", (ctx) => showPromptEditor(ctx, "Edit", "text")],
 	["conflict review", (ctx) => showConflictReview(ctx, [conflict])],
+	["select prompt", (ctx) => selectPrompt(ctx, "Pick one", ["A", "B"], { escNote: "Esc picks nothing.", cancelHint: "Pick nothing." })],
+	["confirm prompt", (ctx) => confirmPrompt(ctx, "Sure?", "Really.", { confirm: "Yes", decline: "No", escNote: "Esc declines.", cancelHint: "Decline." })],
 ]) {
 	const h = dialogHarness();
 	const pending = run(h.ctx);
@@ -98,6 +102,14 @@ for (const [name, run] of [
 	h.send(KEYS.escape);
 	await pending;
 }
+{
+	const h = dialogHarness();
+	const pending = showWorkingOverlay(h.ctx, { title: "Naming the plan", detail: "summarizing", note: "n", skipLabel: "Skip naming", onSkip() {} }, {});
+	await h.mounted();
+	assert.equal(h.options().blocked, undefined, "the working card is a progress view; the work continues without the user");
+	h.send(KEYS.escape);
+	await pending;
+}
 
 // 4. Coverage guard. Every dialog is mounted by src/ui/moa-dialogs.ts, which decides per
 // dialog whether pi is told the user is blocked. No other hand-written src/ui file may open
@@ -107,19 +119,18 @@ const callSite = /\bui\.custom\s*[<(]/;
 // Comments and import lines do not count.
 const isComment = /^\s*(\/\/|\/\*|\*|import\s)/;
 const ALLOWED = new Map([
-	["moa-dialogs.ts", "mounts every generated dialog; decision dialogs through showOpenTuiDialog (blocked), the cancel list and observer through showOpenTuiOverlay (not blocked)"],
-	["workingOverlay.ts", "progress view; the work continues without the user"],
+	["moa-dialogs.ts", "mounts every generated dialog; decision dialogs through showOpenTuiDialog (blocked), the cancel list, observer and working card through showOpenTuiOverlay (not blocked)"],
 ]);
 for (const file of readdirSync(uiDir).filter((name) => name.endsWith(".ts")).sort()) {
 	const code = readFileSync(`${uiDir}${file}`, "utf8").split("\n").filter((line) => !isComment.test(line)).join("\n");
 	if (!callSite.test(code)) continue;
 	assert.ok(ALLOWED.has(file), `${file} opens a custom component outside the adapters; route it through moa-dialogs.ts so the blocked decision is made on purpose`);
-	if (file === "workingOverlay.ts") assert.ok(!/\bBLOCKED_ON_USER\b/.test(code), `${file} (${ALLOWED.get(file)}) must not report the user as blocked`);
 }
 {
 	const adapters = readFileSync(`${uiDir}moa-dialogs.ts`, "utf8");
 	assert.match(adapters, /function LiveCancelOverlay[\s\S]*?showOpenTuiOverlay</, "the cancel list is opened through the non-blocking mount");
 	assert.match(adapters, /function LiveObserveOverlay[\s\S]*?showOpenTuiOverlay</, "the observer is opened through the non-blocking mount");
+	assert.match(adapters, /function openWorkingOverlayDialog[\s\S]*?showOpenTuiOverlay</, "the working card is opened through the non-blocking mount");
 	assert.match(adapters, /title: WAITING/, "decision dialogs report the shared waiting record");
 }
 

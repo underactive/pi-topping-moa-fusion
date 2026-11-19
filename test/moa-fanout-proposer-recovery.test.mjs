@@ -18,7 +18,7 @@ assert.ok(retryIndicesAt > cancelledSlotsAt, "the recovery pass ends before the 
 // Exactly two options, worded as approved — no third "Retry" row.
 assert.match(
 	fanout,
-	/ctx\.ui\.select\(\s*`Proposer \$\{index \+ 1\} \(\$\{label\}\) was cancelled — what next\?`,\s*\["Select a different model", "Continue without this proposer"\],\s*\)/,
+	/selectPrompt\(\s*ctx,\s*`Proposer \$\{index \+ 1\} \(\$\{label\}\) was cancelled — what next\?`,\s*\["Select a different model", "Continue without this proposer"\],\s*\{/,
 	"the prompt offers exactly the two approved option strings",
 );
 assert.ok(!fanout.includes('"Retry"'), "no separate Retry option is offered");

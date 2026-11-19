@@ -4,6 +4,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { stripSynthSections } from "../moa/verdicts.ts";
 import { listApprovedRepoPlans } from "./planFile.ts";
 import { showPlanReview } from "../ui/planReviewOverlay.ts";
+import { selectPrompt } from "../ui/selectPrompt.ts";
 
 export type WhileWaitingForUser = <T>(task: () => Promise<T>) => Promise<T>;
 
@@ -29,7 +30,10 @@ export async function chooseAndReviewSavedPlan(
 		return undefined;
 	}
 
-	const selectedSlug = await ctx.ui.select("Select plan found on disk to review:", planFiles.map((file) => file.slug));
+	const selectedSlug = await selectPrompt(ctx, "Select plan found on disk to review:", planFiles.map((file) => file.slug), {
+		escNote: "Esc closes the list; no plan is reviewed.",
+		cancelHint: "Close the list; no plan is reviewed.",
+	});
 	if (!selectedSlug) return undefined;
 	const chosenFile = planFiles.find((file) => file.slug === selectedSlug);
 	if (!chosenFile) {

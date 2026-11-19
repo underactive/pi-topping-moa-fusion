@@ -28,6 +28,7 @@ import {
 	parseNextStep,
 	type SpecAnswer,
 } from "./specContract.ts";
+import { selectPrompt } from "../ui/selectPrompt.ts";
 
 export interface SpecHost {
 	currentThinkingLevel(): ThinkingLevel;
@@ -246,7 +247,7 @@ async function runInteractive(ctx: ExtensionContext, host: SpecHost, initialRequ
 			break;
 		}
 		if (!drafted.cancelled) ctx.ui.notify(`The brief could not be drafted: ${drafted.error ?? "empty reply"}`, "error");
-		const choice = await ctx.ui.select("The brief was not drafted", ["Try drafting again", "Cancel /mf-spec — nothing is saved"]);
+		const choice = await selectPrompt(ctx, "The brief was not drafted", ["Try drafting again", "Cancel /mf-spec — nothing is saved"], { escNote: "Esc cancels /mf-spec; nothing is saved.", cancelHint: "Cancel /mf-spec; nothing is saved." });
 		if (choice !== "Try drafting again") return;
 	}
 
@@ -293,7 +294,10 @@ async function runInteractive(ctx: ExtensionContext, host: SpecHost, initialRequ
 			continue;
 		}
 		if (decision === "keep") {
-			const choice = await ctx.ui.select("Discard this planning brief?", ["Back to the brief", "Discard — nothing is saved"]);
+			const choice = await selectPrompt(ctx, "Discard this planning brief?", ["Back to the brief", "Discard — nothing is saved"], {
+				escNote: "Esc goes back to the brief.",
+				cancelHint: "Go back to the brief; nothing is discarded.",
+			});
 			if (choice === "Discard — nothing is saved") {
 				ctx.ui.notify("Planning brief discarded — nothing saved.");
 				return;
@@ -314,7 +318,10 @@ async function runInteractive(ctx: ExtensionContext, host: SpecHost, initialRequ
 				savedSlug = candidate;
 			} catch (error) {
 				ctx.ui.notify(`Could not save the planning brief: ${error instanceof Error ? error.message : String(error)}`, "error");
-				const choice = await ctx.ui.select("The planning brief was not saved", ["Retry saving", "Open the brief in an editor to copy it", "Discard"]);
+				const choice = await selectPrompt(ctx, "The planning brief was not saved", ["Retry saving", "Open the brief in an editor to copy it", "Discard"], {
+					escNote: "Esc discards the brief; nothing is saved.",
+					cancelHint: "Discard the brief; nothing is saved.",
+				});
 				if (choice === "Retry saving") continue;
 				if (choice === "Open the brief in an editor to copy it") {
 					await ctx.ui.editor("Copy the planning brief", artifact);
@@ -341,10 +348,10 @@ async function runInteractive(ctx: ExtensionContext, host: SpecHost, initialRequ
 }
 
 async function shouldDraftAfterInterrupt(ctx: ExtensionContext): Promise<boolean> {
-	const choice = await ctx.ui.select("Stop the clarifying questions?", [
+	const choice = await selectPrompt(ctx, "Stop the clarifying questions?", [
 		"Draft the brief with the answers so far",
 		"Cancel /mf-spec — nothing is saved",
-	]);
+	], { escNote: "Esc cancels /mf-spec; nothing is saved.", cancelHint: "Cancel /mf-spec; nothing is saved." });
 	if (choice === "Draft the brief with the answers so far") return true;
 	ctx.ui.notify("Spec cancelled.");
 	return false;

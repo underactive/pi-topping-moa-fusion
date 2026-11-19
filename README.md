@@ -487,7 +487,7 @@ src/
     ├── generated/           # Dialogs ported from the ../opentui-dialogs mockups (`npm run port:ui`); do not edit
     ├── moa-dialogs.ts       # Adapters: extension state into each generated dialog's props, its result back
     ├── dialogKeys.ts        # pi's keybindings for the dialogs: rebound keys in, the key rows' labels out
-    ├── chrome.ts            # Shared frame/render primitives for the working card, and the table's tick and spinner
+    ├── chrome.ts            # The UI tick, spinners and text-wrapping helpers
     ├── agentStatus.ts
     ├── moaModelPicker.ts
     ├── opinionModelPicker.ts
@@ -502,8 +502,9 @@ src/
     ├── observeOverlay.ts
     ├── cancelOverlay.ts
     ├── promptEditor.ts         # File-path/@name completion editor
+    ├── selectPrompt.ts         # Select/confirm prompts: the generated dialog in the TUI, pi's own elsewhere
     ├── verificationFindingsOverlay.ts
-    └── workingOverlay.ts      # Blocking-work overlay (plan/opinion/debate naming)
+    └── workingOverlay.ts      # Blocking-work card (naming, roster sizing, /mf-spec drafting)
 
 agents/                      # Shipped agent definitions
 ├── moa-explore.md

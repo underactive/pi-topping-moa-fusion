@@ -67,6 +67,7 @@ import { DelegatedWorkTracker, asyncLaunchIds, type CustomMessageLike } from "./
 import { decideSettleVerification, type SettleDecision } from "./verificationDispatch.ts";
 import { showImplementingModelPicker } from "../ui/moaModelPicker.ts";
 import { PLAN_EXIT_CONTEXT_TYPE, PLAN_MODE_CONTEXT_TYPE, PLAN_MODE_CUSTOM_TOOLS, PLAN_MODE_READ_ONLY_TOOLS, PLAN_ONLY_REGISTERED_TOOLS, VERIFICATION_PENDING_CONTEXT_TYPE, VERIFICATION_RESULT_CONTEXT_TYPE } from "./tools/shared.ts";
+import { confirmPrompt } from "../ui/selectPrompt.ts";
 
 /** Trailing chars of the implementer report kept for the verifier's evidence. */
 const IMPLEMENTATION_REPORT_MAX_CHARS = 8000;
@@ -505,9 +506,16 @@ export function createPlanModeController(pi: ExtensionAPI, options: {
 			return;
 		}
 		if (ctx.hasUI) {
-			const confirmed = await ctx.ui.confirm(
+			const confirmed = await confirmPrompt(
+				ctx,
 				"Clear completed plan?",
 				"The next /mf-plan starts a fresh planning round with a new plan file. The approved plan stays saved in .pi/mf-plan/ and can still be re-implemented with /mf-plan-implement.",
+				{
+					confirm: "Clear the plan",
+					decline: "Keep it",
+					escNote: "Esc keeps the completed plan.",
+					cancelHint: "Keep the completed plan; nothing changes.",
+				},
 			);
 			if (!confirmed) return;
 		}

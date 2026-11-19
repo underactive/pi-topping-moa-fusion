@@ -22,6 +22,7 @@ const { getPlan, getPlanSlug, writePlan } = await import("../src/planning/planFi
 const { CancelRun } = await import("../src/runtime/cancelRun.ts");
 const { PLAN_EXIT_CONTEXT_TYPE, PLAN_MODE_CONTEXT_TYPE } = await import("../src/planning/tools/shared.ts");
 const { READ_ONLY_SUBAGENT_ENV } = await import("../src/runtime/runner.ts");
+const { routeSelectPrompts } = await import("./helpers/select-dialog.mjs");
 
 const [[envKey]] = Object.entries(READ_ONLY_SUBAGENT_ENV);
 const previousEnvValue = process.env[envKey];
@@ -57,9 +58,13 @@ function makeCtx({ hasUI = true, confirmResult = true } = {}) {
 			notify: (message, level) => notifications.push({ message, level }),
 			setStatus: () => {},
 			theme: { fg: (_color, text) => text },
+			// Headless, pi's confirm asks; in the TUI the confirm prompt is the generated select
+			// dialog, answered here with its confirming or declining option.
 			confirm: async () => confirmResult,
+			select: async (_title, options) => (confirmResult ? options[0] : options[1]),
 		},
 	};
+	routeSelectPrompts(ctx.ui);
 	return { ctx, notifications };
 }
 

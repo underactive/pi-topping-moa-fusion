@@ -13,6 +13,7 @@ import { getPlan, getPlansDirectory, getRepoPlanDirectory, isValidPlanSlug } fro
 import { showImplementingModelPicker } from "../ui/moaModelPicker.ts";
 import type { MoaRunHost } from "./runContext.js";
 import { isFullCommitOid } from "./verifyGate.ts";
+import { selectPrompt } from "../ui/selectPrompt.ts";
 
 export interface ImplementationHandoff {
 	plan: string;
@@ -237,13 +238,11 @@ export async function runImplementationRetryFlow(
 	];
 
 	const widget = host.getActiveProgressWidget();
-	const selection = await (widget?.whileWaitingForUser?.(() => ctx.ui.select(
-		"Implementation failed — the plan is still available. What next?",
-		options,
-	)) ?? ctx.ui.select(
-		"Implementation failed — the plan is still available. What next?",
-		options,
-	));
+	const ask = () => selectPrompt(ctx, "Implementation failed — the plan is still available. What next?", options, {
+		escNote: "Esc pauses the implementation; the approved plan stays saved.",
+		cancelHint: "Pause the implementation; the approved plan stays saved.",
+	});
+	const selection = await (widget?.whileWaitingForUser?.(ask) ?? ask());
 
 	if (!selection || selection === "Continue manually") {
 		host.stopActiveProgressWidget();

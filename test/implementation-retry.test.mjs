@@ -27,6 +27,7 @@ const {
 const { serializePlanModeState } = await import("../src/planning/modeState.ts");
 const { getRepoPlanDirectory } = await import("../src/planning/planFile.ts");
 const { default: mfPlanExtension } = await import("../src/index.ts");
+const { customForSelect } = await import("./helpers/select-dialog.mjs");
 
 const tempRoot = mkdtempSync(path.join(tmpdir(), "moa-implementation-retry-test-"));
 // session_start installs and removes agent files, so keep it off the real ~/.pi/agent.
@@ -210,16 +211,18 @@ try {
 	widgetCalls.length = 0;
 	sentMessages = [];
 	const pickedRef = { provider: "openai", id: "gpt-5" };
+	const pickSelect = async (_prompt, options) => options.find((option) => option === "Choose a different model") ?? options[0];
 	const pickCtx = {
 		...retryCtx,
 		// The picker is a TUI dialog; outside TUI mode it declines, and the flow would ask again forever.
 		mode: "tui",
 		ui: {
 			...retryCtx.ui,
-			select: async (_prompt, options) => options.find((option) => option === "Choose a different model") ?? options[0],
-			// The model picker is a generated dialog mounted through ui.custom; stand in
-			// for it by resolving the outcome its component would have handed pi.
-			custom: async () => ({ ok: true, value: { ref: pickedRef, thinking: "high" } }),
+			select: pickSelect,
+			// The failure prompt is the generated select dialog, answered by `pickSelect`. The model
+			// picker is a generated dialog too; stand in for it by resolving the outcome its
+			// component would have handed pi.
+			custom: customForSelect(pickSelect, { fallback: async () => ({ ok: true, value: { ref: pickedRef, thinking: "high" } }) }),
 		},
 		modelRegistry: {
 			getAvailable: () => [{ provider: pickedRef.provider, id: pickedRef.id, name: "GPT-5", reasoning: false }],

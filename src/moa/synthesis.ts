@@ -22,6 +22,7 @@ import { runCriteriaGeneration } from "./verificationCriteria.ts";
 import type { MoaRunContext, ReviewLoopOptions, SucceededProposal } from "./runContext.ts";
 import { buildPanelDependenceNote } from "./panelDependence.ts";
 import { buildVerdictContract, buildVerdictRetryHeader, missingVerdictSlots, parseProposerVerdicts, stripSynthSections } from "./verdicts.ts";
+import { selectPrompt } from "../ui/selectPrompt.ts";
 
 export interface SynthesisPhaseOptions {
 	ctx: ExtensionContext;
@@ -186,9 +187,11 @@ export async function runSynthesisPhase(
 			if (!ctx.hasUI) return "abandon";
 			ctx.ui.notify(`Synthesizer failed: ${errorMessage}`, "error");
 			const label = modelRefLabel(runContext.synthesizer);
-			const choice = await ctx.ui.select(
+			const choice = await selectPrompt(
+				ctx,
 				"Synthesizer failed — proposer plans are still available. What next?",
 				[`Retry ${label}`, "Choose a different model", "Give up on MoA synthesis"],
+				{ escNote: "Esc gives up on MoA synthesis.", cancelHint: "Give up on MoA synthesis." },
 			);
 			if (choice === `Retry ${label}`) return "retry";
 			if (choice === "Choose a different model") {

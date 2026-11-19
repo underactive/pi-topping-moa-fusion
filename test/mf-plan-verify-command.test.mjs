@@ -18,6 +18,7 @@ const { createPlanModeController } = await import("../src/planning/planMode.ts")
 const { getRepoPlanDirectory, saveRepoPlanFile } = await import("../src/planning/planFile.ts");
 const { loadMoaConfig, saveMoaConfig } = await import("../src/config/settings.ts");
 const { runImplementationVerification } = await import("../src/moa/verification.ts");
+const { routeSelectPrompts } = await import("./helpers/select-dialog.mjs");
 const mfPlanExtension = (await import("../src/index.ts")).default;
 
 const tempRoot = mkdtempSync(path.join(tmpdir(), "mf-plan-verify-command-"));
@@ -103,6 +104,7 @@ function fakeContext(root, options = {}) {
 			theme: { fg: (_color, text) => text, bg: (_color, text) => text },
 		},
 	};
+	routeSelectPrompts(ctx.ui);
 	return {
 		ctx,
 		notices,
