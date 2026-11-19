@@ -21,10 +21,12 @@
     "moa/review.tsx",
     "moa/roster.tsx",
     "moa/run.ts",
-    "moa/settings.tsx"
+    "moa/settings.tsx",
+    "splash/data.ts",
+    "splash/model-picker.tsx"
   ],
   "theme": "./theme",
-  "dataModules": ["moa/data", "moa/run"],
+  "dataModules": ["moa/data", "moa/run", "splash/data"],
   "entries": [],
   "parity": "../opentui-dialogs/parity",
   "cases": [

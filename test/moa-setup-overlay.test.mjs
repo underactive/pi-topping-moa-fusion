@@ -92,17 +92,17 @@ try {
 		assert.match(slotView, /EXPLORE AGENT — FAST CODEBASE RECON/);
 		assert.match(slotView, /Runs high-volume file reads and greps/);
 		assert.match(slotView, /not deep reasoning/);
-		assert.match(slotView, /Models/);
-		assert.match(slotView, /Thinking/);
+		assert.match(slotView, /─ Model ─/);
+		assert.match(slotView, /─ Thinking ─/);
 		// Escape returns to the overview instead of cancelling the dialog.
 		h.send(KEYS.escape);
 		assert.match(h.text(), /PLANNING SUBAGENTS/);
-		// Reopen and confirm the highlighted model + thinking level.
-		h.send(KEYS.enter, KEYS.enter);
+		// Reopen and confirm the highlighted model + thinking level (Enter to the Thinking pane, Enter).
+		h.send(KEYS.enter, KEYS.enter, KEYS.enter);
 		assert.match(h.text(), /PLANNING SUBAGENTS/, "confirming a slot returns to the overview");
 
 		// cheap/fast agent: confirm the highlighted (active) model.
-		h.send(KEYS.down, KEYS.enter, KEYS.enter);
+		h.send(KEYS.down, KEYS.enter, KEYS.enter, KEYS.enter);
 		assert.match(h.row("cheap/fast agent"), /anthropic\/claude-opus-4-6/);
 
 		// max concurrent agents: cycle to 3 before the roster round trip.

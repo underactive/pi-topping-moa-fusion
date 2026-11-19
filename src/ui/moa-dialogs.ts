@@ -234,7 +234,7 @@ export function pickResultOf(result: PickResult): { ref: ModelRef; thinking: Thi
 	return { ref: result.ref, thinking: result.thinking };
 }
 
-/** Generated two-pane picker, matching `showModelThinkingPicker`'s contract. */
+/** Generated model + thinking picker (splash's, shared with persona-audit), matching `showModelThinkingPicker`'s contract. */
 export async function openModelThinkingPickerDialog(
 	ctx: ExtensionContext,
 	models: Model[],
@@ -250,7 +250,6 @@ export async function openModelThinkingPickerDialog(
 			(done) => createElement(ModelThinkingPicker, {
 				width: DIALOG_WIDTH.picker,
 				title,
-				hint: "esc keep current",
 				models,
 				...(defaultRef ? { defaultRef } : {}),
 				...(defaultThinking ? { defaultThinking } : {}),

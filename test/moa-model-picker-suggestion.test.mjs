@@ -82,8 +82,9 @@ try {
 		h.send(KEYS.backspace);
 		assert.match(h.row("Verifier"), /\(none\)/);
 		assert.match(h.text(), /needs verifier/);
-		// Reassign it from the slot picker (the highlight is the active model, opus).
-		h.send(KEYS.enter, KEYS.enter);
+		// Reassign it from the slot picker (the highlight is the active model, opus): Enter opens
+		// the picker, Enter moves to the Thinking pane, Enter confirms.
+		h.send(KEYS.enter, KEYS.enter, KEYS.enter);
 		assert.match(h.row("Verifier"), /anthropic\/claude-opus-4-6 · thinking medium/);
 		h.send(KEYS.tab, KEYS.enter); // Start fan-out
 		const result = await pending;

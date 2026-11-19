@@ -63,17 +63,18 @@ try {
 		// Proposer 1 → opus (filtered), at the host's default level.
 		h.send(KEYS.enter);
 		assert.match(h.text(), /PROPOSER 1 — CHOOSE A MODEL AND THINKING LEVEL/);
-		h.send("op", KEYS.enter);
+		h.send("/", "op", KEYS.enter); // filter, then close the filter
+		h.send(KEYS.enter, KEYS.enter); // Thinking pane, confirm
 		assert.match(h.row("Proposer 1"), /test\/opus \(thinking: medium\)/);
 
 		// Proposer 2 → haiku with thinking high.
-		h.send(KEYS.down, KEYS.enter, "ha", KEYS.tab, KEYS.down, KEYS.enter);
+		h.send(KEYS.down, KEYS.enter, "/", "ha", KEYS.enter, KEYS.tab, KEYS.down, KEYS.enter);
 		assert.match(h.row("Proposer 2"), /test\/haiku \(thinking: high\)/);
 
 		// Roles: synthesizer, implementer, verifier take the picker's first model.
-		h.send(KEYS.down, KEYS.down, KEYS.down, KEYS.down, KEYS.enter, KEYS.enter); // Synthesizer
-		h.send(KEYS.down, KEYS.enter, KEYS.enter); // Implementer
-		h.send(KEYS.down, KEYS.enter, KEYS.enter); // Verifier
+		h.send(KEYS.down, KEYS.down, KEYS.down, KEYS.down, KEYS.enter, KEYS.enter, KEYS.enter); // Synthesizer: open, Thinking pane, confirm
+		h.send(KEYS.down, KEYS.enter, KEYS.enter, KEYS.enter); // Implementer
+		h.send(KEYS.down, KEYS.enter, KEYS.enter, KEYS.enter); // Verifier
 		assert.match(h.row("Synthesizer"), /test\/opus \(thinking: medium\)/);
 		assert.match(h.row("Verifier"), /test\/opus \(thinking: medium\)/);
 
@@ -104,7 +105,7 @@ try {
 	{
 		const { h, pending } = await open([]);
 		h.send(KEYS.enter, "Draft1", KEYS.enter); // Create roster, name it
-		h.send(KEYS.enter, KEYS.enter); // Proposer 1: the first model
+		h.send(KEYS.enter, KEYS.enter, KEYS.enter); // Proposer 1: the first model
 		h.send(KEYS.tab, KEYS.enter); // try to save with one proposer and no roles
 		assert.match(h.text(), /A roster needs 1 more proposer, a synthesizer, an implementer and a verifier\./);
 		assert.match(h.text(), /AGENT ROSTER: DRAFT1/, "a refused save must stay in the editor");
@@ -118,7 +119,7 @@ try {
 	{
 		const { h, pending } = await open([]);
 		h.send(KEYS.enter, "Bksp1", KEYS.enter);
-		h.send(KEYS.enter, KEYS.enter);
+		h.send(KEYS.enter, KEYS.enter, KEYS.enter);
 		assert.match(h.row("Proposer 1"), /test\/opus/);
 		h.send(KEYS.backspace);
 		assert.match(h.row("Proposer 1"), /\(none\)/, "backspace must clear the selected slot");

@@ -55,14 +55,16 @@ try {
 		};
 		return {
 			move,
-			// Open the slot at `row`, optionally filter and/or pick a thinking level
-			// ("high" = one step below the medium default, "low" = one step above), then confirm.
+			// Open the slot at `row`, optionally filter (`/`, the text, Enter to close the filter),
+			// move to the Thinking pane (Enter) and pick a level there ("high" = one step below the
+			// medium default, "low" = one step above), then confirm (Enter).
 			assign: (row, opts) => {
 				const { filter, thinking } = typeof opts === "string" ? { filter: opts } : (opts ?? {});
 				move(row);
 				h.send(KEYS.enter);
-				if (filter) h.send(filter);
-				if (thinking) h.send(KEYS.tab, thinking === "high" ? KEYS.down : KEYS.up);
+				if (filter) h.send("/", filter, KEYS.enter);
+				h.send(KEYS.enter);
+				if (thinking) h.send(thinking === "high" ? KEYS.down : KEYS.up);
 				h.send(KEYS.enter);
 			},
 			openCancel: (row) => {

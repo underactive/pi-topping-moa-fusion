@@ -77,13 +77,13 @@ try {
 		assert.match(h.text(), /Single model/);
 		h.send(KEYS.enter); // choose MoA → overview
 
-		// Proposer 1 → thinking high. The filter is typed into the picker's Models pane.
+		// Proposer 1 → thinking high. `/` opens the Model pane's filter.
 		h.send(KEYS.down, KEYS.enter);
-		h.send("t");
+		h.send("/", "t");
 		assert.match(h.text(), /\/ t/, "the filter shows what was typed");
 		assert.match(h.text(), /Select/);
 		assert.match(h.text(), /Cancel/);
-		h.send(KEYS.backspace); // clears the filter
+		h.send(KEYS.backspace, KEYS.enter); // clears the filter, then closes it
 		h.send(KEYS.tab, KEYS.down, KEYS.enter); // thinking pane: medium → high, confirm
 
 		// Proposer 2 (same model) → thinking low.
@@ -95,15 +95,15 @@ try {
 
 		// Re-opening a committed slot restores its own thinking; cancelling keeps it.
 		h.send(KEYS.up, KEYS.enter);
-		assert.match(h.text(), /◉ high/, "the slot picker re-opens on the slot's own level");
+		assert.match(h.text(), /◉ \d High/, "the slot picker re-opens on the slot's own level");
 		h.send(KEYS.escape);
 		assert.match(h.row("Proposer 1"), /thinking high/, "cancelling preserves the slot's thinking");
 
 		// Synthesizer → thinking high; implementer/verifier keep their defaults.
 		for (let i = 0; i < 5; i++) h.send(KEYS.down); // Synthesizer
 		h.send(KEYS.enter, KEYS.tab, KEYS.down, KEYS.enter);
-		h.send(KEYS.down, KEYS.enter, KEYS.enter); // Implementer
-		h.send(KEYS.down, KEYS.enter, KEYS.enter); // Verifier
+		h.send(KEYS.down, KEYS.enter, KEYS.enter, KEYS.enter); // Implementer: open, Thinking pane, confirm
+		h.send(KEYS.down, KEYS.enter, KEYS.enter, KEYS.enter); // Verifier
 		assert.match(h.row("Synthesizer"), /thinking high/);
 		assert.match(h.row("Implementer"), /thinking medium/);
 
@@ -122,10 +122,12 @@ try {
 		const pending = showImplementingModelPicker(h.ctx, "medium");
 		await h.mounted();
 		assert.match(h.text(), /IMPLEMENTING MODEL — CHOOSE A MODEL AND THINKING LEVEL/);
-		h.send("t");
+		h.send("/", "t");
 		assert.match(h.text(), /\/ t/);
 		assert.match(h.text(), /Select/);
 		assert.match(h.text(), /Cancel/);
+		h.send(KEYS.escape); // clears and closes the filter
+		assert.match(h.text(), /IMPLEMENTING MODEL/, "the first esc only leaves the filter");
 		h.send(KEYS.escape);
 		assert.equal(await pending, undefined);
 	}
@@ -138,18 +140,18 @@ try {
 		const h = harness([alpha, beta]);
 		const pending = showModelThinkingPicker(h.ctx, "medium", "Pick one");
 		await h.mounted();
-		assert.match(h.text(), /◉ medium/, "the session's level is the default");
+		assert.match(h.text(), /◉ \d Medium/, "the session's level is the default");
 		h.send(KEYS.tab, KEYS.down); // → thinking pane, medium → high
-		assert.match(h.text(), /◉ high/);
-		h.send("a"); // both models match; alpha stays selected
-		assert.match(h.row("alpha"), /▸/);
-		assert.match(h.text(), /◉ high/, "filtering keeps the chosen level");
+		assert.match(h.text(), /◉ \d High/);
+		h.send(KEYS.left, "/", "a"); // back to the models, filter: both match; alpha stays selected
+		assert.match(h.text(), /▸ alpha/); // the Thinking pane names the highlighted model too, so match the list row
+		assert.match(h.text(), /◉ \d High/, "filtering keeps the chosen level");
 		h.send(KEYS.backspace);
-		assert.match(h.text(), /◉ high/, "backspace keeps the chosen level");
-		h.send(KEYS.down); // model pane: alpha → beta
-		assert.match(h.row("beta"), /▸/);
-		assert.match(h.text(), /◉ medium/, "a different model gets its default");
-		h.send(KEYS.enter);
+		assert.match(h.text(), /◉ \d High/, "backspace keeps the chosen level");
+		h.send(KEYS.enter, KEYS.down); // close the filter; model pane: alpha → beta
+		assert.match(h.text(), /▸ beta/);
+		assert.match(h.text(), /◉ \d Medium/, "a different model gets its default");
+		h.send(KEYS.enter, KEYS.enter); // Thinking pane, confirm
 		assert.deepEqual(await pending, { ref: { provider: "test", id: "beta" }, thinking: "medium" });
 	}
 } finally {
