@@ -29,12 +29,13 @@ export interface RosterSuggestion {
 	roster?: PlanRoster;
 }
 
-/** Copy for the classification wait; Esc skips it and the pre-flight opens unchanged. */
+/** Copy for the classification wait; skipping it opens the pre-flight unchanged. */
 export function rosterSizingOverlay() {
 	return {
 		title: "Sizing the roster",
 		detail: "classifying your plan request",
-		hint: "esc skip · the pre-flight opens unchanged",
+		note: "Skipping opens the pre-flight unchanged.",
+		skipLabel: "Skip sizing",
 		skip: (): TierVerdict | undefined => undefined,
 	};
 }

@@ -11,6 +11,7 @@
  * can check them without a terminal.
  */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { isKeyRelease, Key, matchesKey } from "@earendil-works/pi-tui";
 import { AUTO_CLASSIFIER } from "@underactive/pi-topping-primitives/classifier";
 import { getModelCatalogue } from "@underactive/pi-topping-primitives/models";
 import { mountOpenTui, showOpenTuiDialog, type OpenTuiDialogOptions } from "@underactive/pi-topping-opentui/host";
@@ -36,7 +37,7 @@ import {
 import { ConflictReview, type ConflictResult } from "./generated/moa/conflict.ts";
 import { type Level, type Model, refLabel } from "./generated/moa/data.ts";
 import { ModelThinkingPicker, type PickResult } from "./generated/moa/model-picker.ts";
-import { CancelOverlay, ExtensionSelect } from "./generated/moa/overlays.ts";
+import { CancelOverlay, ExtensionSelect, WorkingOverlay } from "./generated/moa/overlays.ts";
 import { ModelSlots, type SlotPick } from "./generated/moa/pickers.ts";
 import { MoaPreflight, type MoaPick } from "./generated/moa/preflight.ts";
 import { MoaTable } from "./generated/moa/progress.ts";
@@ -76,6 +77,7 @@ export const DIALOG_WIDTH = {
 	slots: 96,
 	picker: 96,
 	cancel: 84,
+	working: 80,
 	observe: 96,
 	select: 84,
 	conflict: 96,
@@ -144,7 +146,15 @@ async function showOpenTuiOverlay<T>(
 	ctx: ExtensionContext,
 	keys: DialogKeys,
 	build: (done: (result: T) => void) => ReactNode,
-	options: { width: number; fallback: T },
+	options: {
+		width: number;
+		fallback: T;
+		/**
+		 * Takes the dialog's input instead of the dialog, after pi's keybindings are applied, for a
+		 * dialog that draws its keys but leaves handling them to the host. `close` ends the dialog.
+		 */
+		onInput?: (data: string, close: (value: T) => void) => void;
+	},
 ): Promise<T> {
 	if (ctx.mode !== "tui") return options.fallback;
 	const outcome = await ctx.ui.custom<Outcome<T>>(
@@ -157,7 +167,7 @@ async function showOpenTuiOverlay<T>(
 				done(result);
 			};
 			const rows = () => {
-				const reported = tui.terminal.rows;
+				const reported = tui.terminal?.rows;
 				return Number.isFinite(reported) && reported > 0 ? Math.floor(reported) : 24;
 			};
 			const mounted = mountOpenTui(withKeyLabels(build((value) => settle({ ok: true, value })), keybindings, keys), {
@@ -181,7 +191,8 @@ async function showOpenTuiOverlay<T>(
 				},
 				handleInput: (data: string) => {
 					try {
-						mounted.input(data);
+						if (options.onInput) options.onInput(data, (value) => settle({ ok: true, value }));
+						else mounted.input(data);
 					} catch (error) {
 						settle({ ok: false, error });
 					}
@@ -636,6 +647,76 @@ export async function openObserveOverlayDialog(
 		);
 	} catch (error) {
 		reportDialogFailure(ctx, "Observe overlay", error);
+	}
+}
+
+// ── Working card ─────────────────────────────────────────────────────────────
+
+/** What the working card shows: the title, the work under way, and what skipping it does. */
+export interface WorkingDialogProps {
+	title: string;
+	detail: string;
+	/** What skipping means, e.g. "Skipping uses a name made from your prompt." */
+	note: string;
+	/** The skip button, e.g. "Skip naming". */
+	skipLabel: string;
+}
+
+/** Bridge an outside owner uses to close a card it does not render. Mirrors `CancelSession.closeOverlay`. */
+export interface WorkingDialogSession {
+	closeOverlay?: () => void;
+	/** Set when close was requested before the card mounted. */
+	closeRequested?: boolean;
+}
+
+/** The card redrawn every tick, so the spinner turns, the detail shimmers and the clock runs. */
+function LiveWorkingOverlay({ props, session, startedAt, done }: {
+	props: WorkingDialogProps;
+	session: WorkingDialogSession;
+	startedAt: number;
+	done: () => void;
+}) {
+	const tick = useLiveSession(session, done);
+	// The work can settle before pi mounts the card; close it as soon as it is up.
+	useEffect(() => {
+		if (session.closeRequested) done();
+	}, [session, done]);
+	return createElement(WorkingOverlay, { width: DIALOG_WIDTH.working, ...props, elapsedMs: Date.now() - startedAt, spin: tick });
+}
+
+/**
+ * Generated working card, matching `showWorkingOverlay`'s contract. Does not report the user as
+ * blocked: the work continues without them. The user's confirm and cancel keys (Enter and Esc by
+ * default, as the card's key row says) call `onSkip` and close it; every other key is swallowed,
+ * so stray typing does not queue into whatever mounts next.
+ */
+export async function openWorkingOverlayDialog(
+	ctx: ExtensionContext,
+	props: WorkingDialogProps,
+	session: WorkingDialogSession,
+	onSkip: () => void,
+): Promise<void> {
+	const startedAt = Date.now();
+	try {
+		await showOpenTuiOverlay<void>(
+			ctx,
+			SELECT_KEYS,
+			(done) => createElement(LiveWorkingOverlay, { props, session, startedAt, done: () => done(undefined) }),
+			{
+				width: DIALOG_WIDTH.working,
+				fallback: undefined,
+				onInput: (data, close) => {
+					// Under the kitty protocol the release of the key that closed the previous dialog
+					// (Enter submitting the prompt editor) can reach this card a tick later. Only a press skips.
+					if (isKeyRelease(data)) return;
+					if (!matchesKey(data, Key.escape) && !matchesKey(data, Key.enter)) return;
+					onSkip();
+					close(undefined);
+				},
+			},
+		);
+	} catch (error) {
+		reportDialogFailure(ctx, "Working overlay", error);
 	}
 }
 

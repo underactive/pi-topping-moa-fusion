@@ -1,17 +1,19 @@
 import assert from "node:assert/strict";
+import { stripTerminalSequences } from "@earendil-works/pi-tui";
 
-// workingOverlay.ts avoids TypeScript parameter properties (explicit fields
-// in the constructor instead), so — unlike cancelOverlay.ts — it loads under
-// Node's native type stripping without the --experimental-transform-types
-// re-exec shim used by test/overlay-chrome-parity.test.mjs and friends.
-const { requestWorkingOverlayClose, showWorkingOverlay, withWorkingOverlay } = await import("../src/ui/workingOverlay.ts");
-const { BRAILLE_SPINNER_FRAMES } = await import("../src/ui/chrome.ts");
+// The working card is the generated `WorkingOverlay` dialog, mounted through ui.custom like
+// the cancel list and the observer. These tests drive withWorkingOverlay's timing and the
+// adapter's key handling against that real mount.
+const { requestWorkingOverlayClose, showWorkingOverlay, withWorkingOverlay, planNamingOverlay } = await import("../src/ui/workingOverlay.ts");
+const { SPINNER_FRAMES } = await import("../src/ui/generated/topping/pi.ts");
+const { PI_THEME, piKeybindings } = await import("./helpers/opentui-dialog.mjs");
 
-const theme = { fg: (_color, text) => text, bg: (_color, text) => text, bold: (text) => text };
-const fakeTui = { requestRender() {} };
+const fakeTui = { requestRender() {}, terminal: { rows: 40, columns: 120 } };
 
 const ESC = "\u001b";
+const ENTER = "\r";
 const ESC_RELEASES = ["\u001b[27;1:3u", "\u001b[27:3u"];
+const ENTER_RELEASE = "\u001b[13;1:3u";
 
 function sleep(ms) {
 	return new Promise((resolve) => setTimeout(resolve, ms));
@@ -25,25 +27,50 @@ async function waitFor(predicate, { timeoutMs = 3000, intervalMs = 10 } = {}) {
 	}
 }
 
+const frameOf = (component, width = 80) => component.render(width).map((line) => stripTerminalSequences(line)).join("\n");
+
 /** ui.custom stub matching the real contract: resolves only once `done` is called. */
-function makeCtx(onFactory) {
+function makeCtx(onFactory, { tui = fakeTui, keybindings = {}, onOptions } = {}) {
 	return {
 		mode: "tui",
 		ui: {
-			custom: (factory) =>
+			notify: () => {},
+			custom: (factory, options) =>
 				new Promise((resolve) => {
-					const component = factory(fakeTui, theme, {}, (value) => resolve(value));
+					onOptions?.(options);
+					// `done` can run inside the factory (work that settled before the mount).
+					let component;
+					component = factory(tui, PI_THEME, keybindings, (value) => {
+						component?.dispose?.();
+						resolve(value);
+					});
 					onFactory(component);
 				}),
 		},
 	};
 }
 
+const naming = (skip = () => "skipped-value") => planNamingOverlay("plan", skip);
+
+/** A card over work that never settles, for driving keys. */
+function pendingCard(ctxOptions) {
+	let component;
+	let signal;
+	const ctx = makeCtx((c) => { component = c; }, ctxOptions);
+	const result = withWorkingOverlay(ctx, naming(), (s) => {
+		signal = s;
+		return new Promise(() => {});
+	});
+	let settled = false;
+	result.then(() => { settled = true; });
+	return { result, component: () => component, signal: () => signal, settled: () => settled };
+}
+
 // 1. Work resolving inside the grace window never mounts the overlay.
 {
 	let customCalls = 0;
 	const ctx = { mode: "tui", ui: { custom: async () => { customCalls++; } } };
-	const result = await withWorkingOverlay(ctx, { title: "Naming the plan", detail: "summarizing" }, async () => {
+	const result = await withWorkingOverlay(ctx, naming(), async () => {
 		await sleep(10);
 		return "fast-value";
 	});
@@ -51,29 +78,32 @@ function makeCtx(onFactory) {
 	assert.equal(customCalls, 0, "work settling inside the grace window must never mount the overlay");
 }
 
-// 2. Slow work mounts the overlay exactly once, renders title/spinner/detail/hint, and resolves with the value.
+// 2. Slow work mounts the generated card exactly once: title, spinner, detail, note, skip button and key row.
 {
 	let component;
 	let mountCount = 0;
+	let overlayOptions;
 	const ctx = makeCtx((c) => {
 		component = c;
 		mountCount++;
+	}, { onOptions: (options) => { overlayOptions = options; } });
+	const resultPromise = withWorkingOverlay(ctx, naming(), async () => {
+		await sleep(260);
+		return "slow-value";
 	});
-	const resultPromise = withWorkingOverlay(
-		ctx,
-		{ title: "Naming the plan", detail: "summarizing your prompt into a short plan name", hint: "esc skip naming" },
-		async () => {
-			await sleep(260);
-			return "slow-value";
-		},
-	);
 	await waitFor(() => component !== undefined);
 	assert.equal(mountCount, 1, "the overlay factory must run exactly once");
-	const lines = component.render(80).join("\n");
-	assert.ok(lines.includes("Naming the plan"), "render must include the title");
-	assert.ok(lines.includes("summarizing your prompt into a short plan name"), "render must include the detail");
-	assert.ok(lines.includes("esc skip naming"), "render must include the hint");
-	assert.ok([...BRAILLE_SPINNER_FRAMES].some((frame) => lines.includes(frame)), "render must include a braille spinner frame");
+	assert.equal(overlayOptions.overlay, true, "the card is an overlay");
+	const frame = frameOf(component);
+	assert.match(frame, /^▌/m, "the card is drawn in the shared dialog style");
+	assert.doesNotMatch(frame, /[╭╰]/, "not the old hand-drawn box");
+	assert.match(frame, /NAMING THE PLAN/i, "render must include the title");
+	assert.ok(frame.includes("summarizing your prompt into a short plan name"), "render must include the detail");
+	assert.ok(frame.includes("Skipping uses a name made from your prompt."), "render must include what skipping does");
+	assert.ok(frame.includes("Skip naming"), "render must include the skip button");
+	assert.ok(frame.includes("enter/esc skip naming"), "render must include the key row");
+	assert.match(frame, /\d:\d\d/, "render must include the elapsed clock");
+	assert.ok(SPINNER_FRAMES.some((spin) => frame.includes(spin)), "render must include a spinner frame");
 
 	const result = await resultPromise;
 	assert.equal(result, "slow-value", "the helper must resolve with the task's value once the overlay closes");
@@ -83,7 +113,7 @@ function makeCtx(onFactory) {
 {
 	let component;
 	const ctx = makeCtx((c) => { component = c; });
-	const resultPromise = withWorkingOverlay(ctx, { title: "Naming the plan", detail: "summarizing" }, async () => {
+	const resultPromise = withWorkingOverlay(ctx, naming(), async () => {
 		await sleep(260);
 		throw new Error("boom");
 	});
@@ -99,96 +129,75 @@ function makeCtx(onFactory) {
 
 	let component;
 	const ctx = makeCtx((c) => { component = c; });
-	await showWorkingOverlay(ctx, { title: "Naming the plan", detail: "summarizing" }, session);
+	await showWorkingOverlay(ctx, { ...naming(), onSkip: () => {} }, session);
 	assert.ok(component, "the component must still be constructed");
 }
 
 // 5. Esc resolves the helper with skip()'s value while the task is still pending, and aborts the signal.
 {
-	let component;
-	let capturedSignal;
-	const ctx = makeCtx((c) => { component = c; });
-	const resultPromise = withWorkingOverlay(
-		ctx,
-		{ title: "Naming the plan", detail: "summarizing", skip: () => "skipped-value" },
-		(signal) => {
-			capturedSignal = signal;
-			return new Promise(() => {}); // never settles on its own
-		},
-	);
-	await waitFor(() => component !== undefined);
-	assert.equal(capturedSignal.aborted, false, "the signal must start unaborted");
-
-	component.handleInput(ESC);
-	const result = await resultPromise;
-	assert.equal(result, "skipped-value", "esc must resolve the helper with the skip value");
-	assert.equal(capturedSignal.aborted, true, "esc must abort the signal handed to the task");
+	const card = pendingCard();
+	await waitFor(() => card.component() !== undefined);
+	assert.equal(card.signal().aborted, false, "the signal must start unaborted");
+	card.component().handleInput(ESC);
+	assert.equal(await card.result, "skipped-value", "esc must resolve the helper with the skip value");
+	assert.equal(card.signal().aborted, true, "esc must abort the signal handed to the task");
 }
 
-// 6. Esc key-release sequences must not skip or abort — only a press may.
+// 5b. Enter skips too, as the card's key row says.
 {
-	let component;
-	let capturedSignal;
-	const ctx = makeCtx((c) => { component = c; });
-	const resultPromise = withWorkingOverlay(
-		ctx,
-		{ title: "Naming the plan", detail: "summarizing", skip: () => "skipped-value" },
-		(signal) => {
-			capturedSignal = signal;
-			return new Promise(() => {});
-		},
-	);
-	await waitFor(() => component !== undefined);
+	const card = pendingCard();
+	await waitFor(() => card.component() !== undefined);
+	card.component().handleInput(ENTER);
+	assert.equal(await card.result, "skipped-value", "enter must resolve the helper with the skip value");
+	assert.equal(card.signal().aborted, true);
+}
 
-	for (const release of ESC_RELEASES) {
-		component.handleInput(release);
-		assert.equal(capturedSignal.aborted, false, `${JSON.stringify(release)} must not abort the signal`);
+// 6. Key releases must not skip or abort — only a press may. Every other key is swallowed.
+{
+	const card = pendingCard();
+	await waitFor(() => card.component() !== undefined);
+	for (const data of [...ESC_RELEASES, ENTER_RELEASE, "\t", "x", " ", "\u001b[A"]) {
+		card.component().handleInput(data);
+		assert.equal(card.signal().aborted, false, `${JSON.stringify(data)} must not abort the signal`);
 	}
+	await sleep(20);
+	assert.equal(card.settled(), false, "no swallowed key may skip");
 
 	// A genuine press still works afterwards, resolving the outstanding promise.
-	component.handleInput(ESC);
-	const result = await resultPromise;
-	assert.equal(result, "skipped-value");
-	assert.equal(capturedSignal.aborted, true);
+	card.component().handleInput(ESC);
+	assert.equal(await card.result, "skipped-value");
+	assert.equal(card.signal().aborted, true);
 }
 
-// 6b. The card follows the user's cancel keys: a rebound key skips and the hint names it, Esc no
-// longer skips; with cancel unbound there is no skip to offer.
+// 6b. The card follows the user's keys: a rebound cancel key skips and the key row names it, Esc
+// no longer skips; with cancel unbound, the confirm key still skips and the row names only it.
 {
-	const { piKeybindings } = await import("./helpers/opentui-dialog.mjs");
-	const mountWith = (userBindings, hint) => {
-		let component;
-		const ctx = {
-			mode: "tui",
-			ui: { custom: (factory) => new Promise((resolve) => { component = factory(fakeTui, theme, piKeybindings(userBindings), (value) => resolve(value)); }) },
-		};
-		const result = withWorkingOverlay(ctx, { title: "Naming the plan", detail: "summarizing", hint, skip: () => "skipped-value" }, () => new Promise(() => {}));
-		return { result, component: () => component };
-	};
-
-	const rebound = mountWith({ "tui.select.cancel": "ctrl+q" }, "esc skip naming · a name from your prompt is used instead");
+	const rebound = pendingCard({ keybindings: piKeybindings({ "tui.select.cancel": "ctrl+q" }) });
 	await waitFor(() => rebound.component() !== undefined);
-	const lines = rebound.component().render(80);
-	assert.ok(lines.some((line) => line.includes("ctrl+q skip naming · a name from your prompt is used instead")), "the hint names the rebound key");
-	let settled = false;
-	rebound.result.then(() => { settled = true; });
+	assert.ok(frameOf(rebound.component()).includes("enter/ctrl+q skip naming"), "the key row names the rebound key");
 	rebound.component().handleInput(ESC);
 	await sleep(20);
-	assert.equal(settled, false, "Esc no longer skips");
+	assert.equal(rebound.settled(), false, "Esc no longer skips");
 	rebound.component().handleInput("\u0011"); // ctrl+q
 	assert.equal(await rebound.result, "skipped-value", "ctrl+q skips");
 
-	const unbound = mountWith({ "tui.select.cancel": [] }, "esc skip naming");
+	const unbound = pendingCard({ keybindings: piKeybindings({ "tui.select.cancel": [] }) });
 	await waitFor(() => unbound.component() !== undefined);
-	assert.ok(unbound.component().render(80).some((line) => line.includes("please wait")), "no cancel key: the card only asks to wait");
-	unbound.component().dispose();
+	const frame = frameOf(unbound.component());
+	assert.ok(frame.includes("enter skip naming"), "no cancel key: the row names only enter");
+	assert.ok(!frame.includes("esc skip"), "no cancel key: the row does not name esc");
+	unbound.component().handleInput(ESC);
+	await sleep(20);
+	assert.equal(unbound.settled(), false, "an unbound Esc does not skip");
+	unbound.component().handleInput(ENTER);
+	assert.equal(await unbound.result, "skipped-value", "enter still skips");
 }
 
 // 7. Outside TUI mode, the overlay never mounts and the task's own value is returned.
 {
 	let customCalls = 0;
 	const ctx = { mode: "rpc", ui: { custom: async () => { customCalls++; } } };
-	const result = await withWorkingOverlay(ctx, { title: "Naming the plan", detail: "summarizing" }, async () => {
+	const result = await withWorkingOverlay(ctx, naming(), async () => {
 		await sleep(260);
 		return "rpc-value";
 	});
@@ -196,32 +205,25 @@ function makeCtx(onFactory) {
 	assert.equal(customCalls, 0, "rpc mode must never mount the overlay");
 }
 
-// 8. dispose() stops the spinner timer and is safe to call more than once.
+// 8. The card redraws while mounted; dispose() stops it and is safe to call more than once.
 {
 	let renderCalls = 0;
 	let component;
-	const countingTui = { requestRender: () => { renderCalls++; } };
+	const countingTui = { ...fakeTui, requestRender: () => { renderCalls++; } };
 	const session = {};
-	const ctx = {
-		mode: "tui",
-		ui: {
-			custom: (factory) =>
-				new Promise((resolve) => {
-					component = factory(countingTui, theme, {}, () => resolve());
-				}),
-		},
-	};
-	void showWorkingOverlay(ctx, { title: "Naming the plan", detail: "summarizing" }, session);
+	const ctx = makeCtx((c) => { component = c; }, { tui: countingTui });
+	void showWorkingOverlay(ctx, { ...naming(), onSkip: () => {} }, session);
 	await waitFor(() => component !== undefined);
 
 	const before = renderCalls;
-	await sleep(150);
+	await sleep(250);
 	assert.ok(renderCalls > before, "the spinner must request renders while mounted");
 
 	component.dispose();
 	const afterDispose = renderCalls;
-	await sleep(150);
+	await sleep(250);
 	assert.equal(renderCalls, afterDispose, "no further renders must be requested after dispose");
+	assert.equal(session.closeOverlay, undefined, "dispose clears the session bridge");
 
 	assert.doesNotThrow(() => component.dispose(), "dispose() must be idempotent");
 }

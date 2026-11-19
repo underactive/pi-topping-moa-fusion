@@ -128,7 +128,13 @@ async function requestDraft(
 	const task = buildBriefTask({ request, repoName: path.basename(ctx.cwd), answers, ...options });
 	const run = (prompt: string): Promise<WorkResult> => withWorkingOverlay<WorkResult>(
 		ctx,
-		{ title: "Drafting the planning brief", detail: "turning your request into a structured brief", hint: "esc stop drafting", skip: () => STOP },
+		{
+			title: "Drafting the planning brief",
+			detail: "turning your request into a structured brief",
+			note: "Stopping leaves the brief undrafted; you can try again or cancel.",
+			skipLabel: "Stop drafting",
+			skip: () => STOP,
+		},
 		(signal) => askSpecModel(ctx, host, prompt, signal),
 	);
 	let reply = await run(task);
@@ -178,7 +184,8 @@ async function runInteractive(ctx: ExtensionContext, host: SpecHost, initialRequ
 			{
 				title: "Choosing the next question",
 				detail: `clarifying your request · ${answers.length}/${MAX_SPEC_QUESTIONS} asked`,
-				hint: "esc stop asking",
+				note: "Stopping lets you draft the brief from the answers so far.",
+				skipLabel: "Stop asking",
 				skip: () => STOP,
 			},
 			(signal) => askSpecModel(ctx, host, prompt, signal),

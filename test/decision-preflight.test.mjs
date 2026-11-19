@@ -106,7 +106,8 @@ const ctx = (registry) => ({
 {
 	const overlay = rosterSizingOverlay();
 	assert.equal(overlay.title, "Sizing the roster");
-	assert.match(overlay.hint, /esc skip/);
+	assert.equal(overlay.skipLabel, "Skip sizing");
+	assert.match(overlay.note, /opens the pre-flight unchanged/);
 	assert.equal(overlay.skip(), undefined);
 }
 

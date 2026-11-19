@@ -191,10 +191,10 @@ function createHarness(options = {}) {
 	};
 	const tui = { requestRender: () => {}, terminal: { rows: 40, columns: 120 } };
 	const frameOf = (component) => component.render(120).map((line) => stripTerminalSequences(line)).join("\n");
-	/** Which dialog a mounted component draws, from its frame: the review legend or the editor legend. */
+	/** Which dialog a mounted component draws, from its frame: the working card's, the review's or the editor's legend. */
 	const dialogName = (component) => {
-		if (component?.constructor?.name === "WorkingOverlayComponent") return "WorkingOverlayComponent";
 		const frame = frameOf(component);
+		if (/enter\/esc (skip|stop) /.test(frame)) return "WorkingOverlayComponent";
 		if (/a\/enter /.test(frame)) return "PlanReviewOverlay";
 		if (/shift\+enter/.test(frame)) return "PromptEditorComponent";
 		return "UnknownComponent";
