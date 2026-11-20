@@ -720,7 +720,7 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	widget.stopWidget();
 }
 
-// ── phase band: one two-row tab chip per phase, the active one ink on accent ─
+// ── phase band: the active header is ink on accent; its model row keeps its colours ─
 {
 	const { ctx, current } = fakeCtx("tui", CODED_THEME);
 	const widget = new MoaProgressWidget(ctx, () => CONTEXT_WINDOW);
@@ -738,13 +738,19 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	assert.match(strip(lines[FIRST_BODY_ROW + 2]), /^▌ ─{96}\s*$/, "the band closes with a rule");
 	assert.equal(visibleWidth(lines[FIRST_BODY_ROW]), 100, "the band fills the row exactly");
 
-	// Fan-out makes Plan the active phase: a solid accent chip drawn in ink, which the runtime
-	// paints as reverse video over the accent. Its spinner, name, swatches and model are all ink.
+	// Fan-out makes Plan active: the first row stays a solid accent chip in ink. The model row
+	// returns to the normal button background, with an accent left rail and thinking-level colours.
 	const plan = runOf(lines[FIRST_BODY_ROW], "Plan");
 	assert.ok(plan.reverse && plan.bold && plan.fg === CODE.accent, "the active phase is a solid accent chip in ink");
 	assert.match(plan.text, /^ [◐◓◑◒] Plan/, "with its spinner while work is in flight");
-	assert.ok(runOf(lines[FIRST_BODY_ROW + 1], "2 proposers").reverse, "the chip's model row is ink on accent too");
-	assert.ok(runOf(lines[FIRST_BODY_ROW + 1], "■■").reverse, "and so are its swatches");
+	const planModel = runOf(lines[FIRST_BODY_ROW + 1], "2 proposers");
+	assert.ok(!planModel.reverse && planModel.fg === CODE.dim && planModel.bg === CODE.selectedBg, "the model row uses dim text on the normal chip background");
+	const initialSwatches = runs(lines[FIRST_BODY_ROW + 1]).filter((run) => run.text === "■");
+	assert.deepEqual(initialSwatches.map((run) => run.fg), [THINKING_HUE.high, THINKING_HUE.low, THINKING_HUE.medium, THINKING_HUE.xhigh, CODE.accent], "active and inactive phase swatches retain their thinking-level colours");
+	assert.ok(initialSwatches.every((run) => !run.reverse && run.bg === CODE.selectedBg), "swatches stay on the normal chip background");
+	const initialRail = runs(lines[FIRST_BODY_ROW + 1]).find((run) => run.text === "▌" && run.fg === CODE.accent);
+	assert.ok(initialRail && initialRail.bg === CODE.selectedBg, "the active model row has a left accent rail on the normal background");
+	assert.ok(!lines[FIRST_BODY_ROW + 1].includes("▐"), "the active model row has no right rail");
 	for (const phase of ["Synthesize", "Implement", "Verify"]) {
 		const chip = runOf(lines[FIRST_BODY_ROW], phase);
 		assert.ok(!chip.reverse && chip.bg === CODE.selectedBg, `${phase} sits on the inactive chip background`);
@@ -761,10 +767,15 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	assert.ok(!runOf(moved[FIRST_BODY_ROW], "Plan").reverse, "and leaves the phase it was on");
 	const swatches = runs(moved[FIRST_BODY_ROW + 1]).filter((run) => run.text === "■");
 	assert.deepEqual(
-		swatches.map((run) => (run.reverse ? "ink" : run.fg)),
-		[THINKING_HUE.high, THINKING_HUE.low, THINKING_HUE.medium, "ink", CODE.accent],
-		"one swatch per proposer in its own level's colour, then each role's; the active chip's in ink, an unknown level in accent",
+		swatches.map((run) => run.fg),
+		[THINKING_HUE.high, THINKING_HUE.low, THINKING_HUE.medium, THINKING_HUE.xhigh, CODE.accent],
+		"one swatch per proposer in its own level's colour, then each role's; active phases preserve those colours and unknown levels use accent",
 	);
+	const activeModel = runOf(moved[FIRST_BODY_ROW + 1], "claude-opus-4");
+	assert.ok(!activeModel.reverse && activeModel.fg === CODE.dim && activeModel.bg === CODE.selectedBg, "the active model name stays dim on the normal background");
+	const activeRail = runs(moved[FIRST_BODY_ROW + 1]).find((run) => run.text === "▌" && run.fg === CODE.accent);
+	assert.ok(activeRail && activeRail.bg === CODE.selectedBg, "the active phase rail moves with the highlight");
+	assert.ok(!moved[FIRST_BODY_ROW + 1].includes("▐"), "no right rail is added");
 
 	// Settled phases are marked by how their rows ended; with nothing in flight the active chip
 	// keeps its place with a dot instead of the spinner.
