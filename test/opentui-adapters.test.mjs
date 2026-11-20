@@ -31,14 +31,30 @@ import {
 	settingsDraftOf,
 	slotsOutOf,
 	stateOfSettingsDraft,
+	terminalSizeOf,
 	toDialogConflicts,
 	toDialogRosters,
+	VIEWER_MAX,
+	viewerSize,
 } from "../src/ui/moa-dialogs.ts";
 
 test("every dialog's full size is at least 80x24 and may take the whole terminal", () => {
 	for (const [name, width] of Object.entries(DIALOG_WIDTH)) assert.ok(width >= 80, `${name} is ${width} wide`);
 	for (const [name, height] of Object.entries(DIALOG_HEIGHT)) assert.ok(height >= 24, `${name} is ${height} tall`);
 	assert.equal(DIALOG_MAX_HEIGHT, 1);
+});
+
+test("a markdown viewer takes 90% of the terminal it opens in, capped, and never under 80x24", () => {
+	assert.deepEqual(VIEWER_MAX, { width: 140, height: 60 });
+	assert.deepEqual(viewerSize({ columns: 120, rows: 40 }), { width: 108, height: 36 }, "90% of a mid-size terminal");
+	assert.deepEqual(viewerSize({ columns: 260, rows: 86 }), { width: 140, height: 60 }, "a wide, tall terminal stops at the cap");
+	assert.deepEqual(viewerSize({ columns: 200, rows: 30 }), { width: 140, height: 27 }, "each dimension is capped on its own");
+	assert.deepEqual(viewerSize({ columns: 80, rows: 24 }), { width: 80, height: 24 }, "90% of 80x24 would be under the floor");
+	assert.deepEqual(viewerSize({ columns: 60, rows: 20 }), { width: 80, height: 24 }, "below 80x24 it keeps 80x24 and is cut");
+
+	assert.deepEqual(terminalSizeOf({ terminal: { columns: 150.7, rows: 50 } }), { columns: 150, rows: 50 });
+	assert.deepEqual(terminalSizeOf({ terminal: { columns: Number.NaN, rows: 0 } }), { columns: 80, rows: 24 }, "an unreported size is 80x24");
+	assert.deepEqual(terminalSizeOf({}), { columns: 80, rows: 24 });
 });
 
 test("pickResultOf maps back/undefined to undefined and keeps choices", () => {
@@ -189,8 +205,7 @@ test("plan review props carry a MoA plan's proposals and verdicts, or another te
 		proposerPlans: [{ proposerIndex: 2, model: ref, markdown: "## P3" }],
 		verdictsMarkdown: "## Verdicts",
 	}, "my-plan", true);
-	assert.equal(moa.width, DIALOG_WIDTH.planReview);
-	assert.equal(moa.height, DIALOG_HEIGHT.planReview);
+	assert.equal("width" in moa || "height" in moa, false, "the size comes from the terminal the review opens in");
 	assert.equal(moa.synthesized, "# Plan");
 	assert.deepEqual(moa.synthesizer, ref);
 	assert.deepEqual(moa.proposerPlans, [{ index: 2, model: ref, markdown: "## P3" }], "proposals keep their proposer slot");

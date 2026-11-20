@@ -157,4 +157,25 @@ for (const key of [KEYS.escape, KEYS.ctrlC, KEYS.enter]) {
 	await pending;
 }
 
+// The viewer takes 90% of the terminal it opens in, up to 140x60 and never under 80x24: pi's overlay
+// is as wide as the dialog. It is content-fitted, so it may be one row shorter than the full share.
+for (const [columns, rows, width, height, drawn] of [
+	[260, 86, 140, 60, 59],
+	[120, 40, 108, 36, 35],
+	[80, 24, 80, 24, 23],
+]) {
+	const h = dialogHarness({ rows, columns });
+	const pending = showVerificationFindings(h.ctx, longReport);
+	await h.mounted();
+	assert.equal(h.overlayOptions().width, width, `${columns}x${rows}: the overlay is ${width} columns wide`);
+	assert.equal(h.overlayOptions().maxHeight, "100%", `${columns}x${rows}: the overlay may take every row`);
+	const lines = h.lines(width);
+	assert.equal(lines.length, drawn, `${columns}x${rows}: the viewer draws ${drawn} rows (up to ${height})`);
+	assert.ok(lines.length <= height, `${columns}x${rows}: never taller than its share of the terminal`);
+	const rule = Math.max(...lines.map((line) => Math.max(0, ...(line.match(/─+/g) ?? []).map((run) => run.length))));
+	assert.equal(rule, width - 4, `${columns}x${rows}: the body is ${width - 4} columns wide`);
+	h.send(KEYS.escape);
+	await pending;
+}
+
 console.log("Verification findings overlay tests passed.");

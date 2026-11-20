@@ -174,4 +174,21 @@ assert.equal(await showPlanReview({ mode: "rpc", ui: { custom: () => { throw new
 	assert.equal(await pending, "keep");
 }
 
+// The review takes 90% of the terminal it opens in, up to 140x60 and never under 80x24: pi's
+// overlay is as wide as the dialog, and the dialog as tall as its share of the rows.
+for (const [columns, rows, width, height] of [[260, 86, 140, 60], [120, 40, 108, 36], [80, 24, 80, 24]]) {
+	const h = dialogHarness({ rows, columns });
+	const pending = showPlanReview(h.ctx, longPlan, moaInfo, "plan", true);
+	await h.mounted();
+	assert.equal(h.overlayOptions().width, width, `${columns}x${rows}: the overlay is ${width} columns wide`);
+	assert.equal(h.overlayOptions().maxHeight, "100%", `${columns}x${rows}: the overlay may take every row`);
+	const lines = h.lines(width);
+	assert.equal(lines.length, height, `${columns}x${rows}: the review is ${height} rows tall`);
+	// The footer's rule spans the body, so the dialog is drawn across the whole overlay.
+	const rule = Math.max(...lines.map((line) => Math.max(0, ...(line.match(/─+/g) ?? []).map((run) => run.length))));
+	assert.equal(rule, width - 4, `${columns}x${rows}: the body is ${width - 4} columns wide`);
+	h.send("q");
+	assert.equal(await pending, "keep");
+}
+
 console.log("Plan review tests passed.");

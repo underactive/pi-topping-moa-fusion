@@ -118,6 +118,11 @@ export function dialogHarness({ rows = 40, columns = 120, mode = "tui", cwd = pr
 		mounted: ({ next = false } = {}) => (current && !next ? Promise.resolve(current) : new Promise((resolve) => waiters.push(resolve))),
 		/** The dialog pi was told it is blocked on, from the options of the current mount. */
 		options: () => current.options,
+		/** The current mount's overlay options as pi resolves them once the dialog is mounted: a function is called. */
+		overlayOptions: () => {
+			const given = current.options?.overlayOptions;
+			return typeof given === "function" ? given() : given;
+		},
 		lines,
 		text: (width = columns) => lines(width).join("\n"),
 		/** The frame as one line of prose: the dialog's left bar and hint bar dropped, whitespace collapsed, so wrapped text matches whole. */

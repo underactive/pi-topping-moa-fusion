@@ -5,13 +5,14 @@
  * Hand-written. Each `open*` function builds a generated dialog's props from the extension's
  * state and maps the result back into the shape the call sites consume. The dialogs lay
  * themselves out in the terminal they are given, down to 80x24, so there is no size check and
- * no other overlay: `DIALOG_WIDTH` and `DIALOG_HEIGHT` are each dialog's full size, and pi
+ * no other overlay: `DIALOG_WIDTH` and `DIALOG_HEIGHT` are each dialog's full size, except the
+ * markdown viewers', which take a share of the terminal they open in (`viewerSize`), and pi
  * narrows the overlay on a narrower terminal. Every dialog follows pi's keybindings for its kind
  * (`./dialogKeys.ts`). The prop builders and result mappers are exported on their own so tests
  * can check them without a terminal.
  */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { isKeyRelease, Key, matchesKey } from "@earendil-works/pi-tui";
+import { isKeyRelease, Key, matchesKey, type OverlayOptions } from "@earendil-works/pi-tui";
 import { AUTO_CLASSIFIER } from "@underactive/pi-topping-primitives/classifier";
 import { getModelCatalogue } from "@underactive/pi-topping-primitives/models";
 import { mountOpenTui, showOpenTuiDialog, type OpenTuiDialogOptions } from "@underactive/pi-topping-opentui/host";
@@ -45,6 +46,7 @@ import { PromptEditor } from "./generated/moa/prompt-editor.ts";
 import { FindingsViewer, ObserveOverlay, PlanReview, type ReviewDecision, type ReviewLabels } from "./generated/moa/review.ts";
 import { type DraftRoster, RosterManager } from "./generated/moa/roster.ts";
 import { type ClassifierChoices, MoaSettings, type SettingsDraft } from "./generated/moa/settings.ts";
+import { MIN_ROOM, type Room } from "./generated/topping/layout.ts";
 import type { ObserveSession } from "./observeOverlay.ts";
 import { BLOCKED_ON_USER } from "./programStatus.ts";
 
@@ -78,23 +80,65 @@ export const DIALOG_WIDTH = {
 	picker: 96,
 	cancel: 84,
 	working: 80,
-	observe: 96,
 	select: 84,
 	conflict: 96,
-	planReview: 96,
-	findings: 96,
 	table: 96,
 	prompt: 96,
 } as const;
 
 /** The full height of the dialogs that take one; each shows fewer lines in a shorter terminal, down to 24 rows. */
 export const DIALOG_HEIGHT = {
-	observe: 36,
-	planReview: 36,
-	findings: 36,
 	table: 24,
 	prompt: 36,
 } as const;
+
+/** Columns and rows of the terminal a dialog opens in. */
+export interface TerminalSize {
+	columns: number;
+	rows: number;
+}
+
+/** The terminal assumed where pi reports no size: the least the dialogs lay themselves out for. */
+const DEFAULT_TERMINAL: TerminalSize = { columns: MIN_ROOM.width, rows: MIN_ROOM.height };
+
+const whole = (reported: number | undefined, fallback: number): number =>
+	reported !== undefined && Number.isFinite(reported) && reported > 0 ? Math.floor(reported) : fallback;
+
+/** The size pi's terminal reports, 80x24 for a dimension it does not report. */
+export function terminalSizeOf(tui: { terminal?: { columns?: number; rows?: number } }): TerminalSize {
+	return { columns: whole(tui.terminal?.columns, DEFAULT_TERMINAL.columns), rows: whole(tui.terminal?.rows, DEFAULT_TERMINAL.rows) };
+}
+
+/** The share of the terminal's columns and rows a markdown viewer takes when it opens. */
+export const VIEWER_SHARE = 0.9;
+
+/** The most a markdown viewer takes, however large the terminal, so its lines of prose stay readable. */
+export const VIEWER_MAX: Room = { width: 140, height: 60 };
+
+/**
+ * The full size of a markdown viewer (plan review, findings viewer, observer) opened in
+ * `terminal`: VIEWER_SHARE of it, at most VIEWER_MAX, and never under 80x24, the least the
+ * viewers lay themselves out for. Worked out once, when the viewer opens: a terminal made smaller
+ * afterwards still shrinks it, because pi narrows the overlay and the viewer fits itself; a
+ * larger one does not grow it until it is opened again.
+ */
+export function viewerSize(terminal: TerminalSize): Room {
+	const share = (cells: number, least: number, most: number) =>
+		Math.max(least, Math.min(most, Math.floor(cells * VIEWER_SHARE)));
+	return {
+		width: share(terminal.columns, MIN_ROOM.width, VIEWER_MAX.width),
+		height: share(terminal.rows, MIN_ROOM.height, VIEWER_MAX.height),
+	};
+}
+
+/** A markdown viewer's overlay width in `terminal`. */
+const viewerWidth = (terminal: TerminalSize): number => viewerSize(terminal).width;
+
+/** An overlay's width: fixed, or worked out from the terminal the dialog opens in. */
+type DialogWidth = number | ((terminal: TerminalSize) => number);
+
+const widthIn = (width: DialogWidth, terminal: TerminalSize): number =>
+	typeof width === "function" ? width(terminal) : width;
 
 /** `maxHeight` for `showOpenTuiDialog`: the dialogs may take every row; they fit themselves inside. */
 export const DIALOG_MAX_HEIGHT = 1;
@@ -110,31 +154,51 @@ export type SlotHighlight = { ref?: ModelRef; thinking?: ThinkingLevel } | undef
 
 type Outcome<T> = { ok: true; value: T } | { ok: false; error: unknown };
 
+/** `options` with its width replaced by `width()`, resolved when pi shows the overlay. */
+function withOverlayWidth(options: OverlayOptions | (() => OverlayOptions), width: () => number): () => OverlayOptions {
+	return () => ({ ...(typeof options === "function" ? options() : options), width: width() });
+}
+
 /**
  * `showOpenTuiDialog`, the dialog following pi's keybindings for `keys`. pi hands an overlay
  * its keybindings when it mounts it, and `build` runs inside that mount, so both the input
- * translation and the key rows' labels come from the user's bindings.
+ * translation and the key rows' labels come from the user's bindings. `build` also gets the
+ * terminal's size there, and a `width` worked out from it sizes the overlay: pi resolves the
+ * overlay's options only after the mount, so the overlay is as wide as the dialog built in it.
  */
 function showDialog<T>(
 	ctx: ExtensionContext,
 	keys: DialogKeys,
-	build: (done: (result: T) => void) => ReactNode,
-	options: OpenTuiDialogOptions<T>,
+	build: (done: (result: T) => void, terminal: TerminalSize) => ReactNode,
+	options: Omit<OpenTuiDialogOptions<T>, "width"> & { width: DialogWidth },
 	/** Extra `ui.custom` options pi ignores, such as a `SelectPromptTag`. */
 	tag?: object,
 ): Promise<T> {
 	let keybindings: DialogKeybindings | undefined;
-	const custom: ExtensionContext["ui"]["custom"] = (factory, customOptions) => ctx.ui.custom(
-		(tui, theme, piKeybindings, done) => {
-			keybindings = dialogKeybindings(piKeybindings);
-			const component = factory(tui, theme, piKeybindings, done);
-			return component instanceof Promise
-				? component.then((ready) => followKeybindings(ready, keybindings, keys))
-				: followKeybindings(component, keybindings, keys);
-		},
-		tag ? ({ ...customOptions, ...tag } as typeof customOptions) : customOptions,
+	let terminal = DEFAULT_TERMINAL;
+	const { width } = options;
+	const custom: ExtensionContext["ui"]["custom"] = (factory, customOptions) => {
+		const sized = typeof width === "function" && customOptions?.overlayOptions
+			? { ...customOptions, overlayOptions: withOverlayWidth(customOptions.overlayOptions, () => width(terminal)) }
+			: customOptions;
+		return ctx.ui.custom(
+			(tui, theme, piKeybindings, done) => {
+				keybindings = dialogKeybindings(piKeybindings);
+				terminal = terminalSizeOf(tui);
+				const component = factory(tui, theme, piKeybindings, done);
+				return component instanceof Promise
+					? component.then((ready) => followKeybindings(ready, keybindings, keys))
+					: followKeybindings(component, keybindings, keys);
+			},
+			tag ? ({ ...sized, ...tag } as typeof customOptions) : sized,
+		);
+	};
+	// The mount starts at the width for the assumed terminal; pi's first render resizes it to the overlay's.
+	return showOpenTuiDialog<T>(
+		{ mode: ctx.mode, ui: { custom } },
+		(done) => withKeyLabels(build(done, terminal), keybindings, keys),
+		{ ...options, width: widthIn(width, terminal) },
 	);
-	return showOpenTuiDialog<T>({ mode: ctx.mode, ui: { custom } }, (done) => withKeyLabels(build(done), keybindings, keys), options);
 }
 
 /**
@@ -142,14 +206,15 @@ function showDialog<T>(
  * list and the observer open during a run the user is watching, not a decision pi should
  * report as pending. Otherwise `showOpenTuiDialog`'s mount: the overlay may take every row,
  * `useTerminalDimensions` inside it reports the overlay's width and the terminal's rows, and
- * the dialog follows pi's keybindings for `keys`.
+ * the dialog follows pi's keybindings for `keys`. As in `showDialog`, `build` gets the terminal's
+ * size and a `width` worked out from it sizes the overlay.
  */
 async function showOpenTuiOverlay<T>(
 	ctx: ExtensionContext,
 	keys: DialogKeys,
-	build: (done: (result: T) => void) => ReactNode,
+	build: (done: (result: T) => void, terminal: TerminalSize) => ReactNode,
 	options: {
-		width: number;
+		width: DialogWidth;
 		fallback: T;
 		/**
 		 * Takes the dialog's input instead of the dialog, after pi's keybindings are applied, for a
@@ -159,21 +224,21 @@ async function showOpenTuiOverlay<T>(
 	},
 ): Promise<T> {
 	if (ctx.mode !== "tui") return options.fallback;
+	let terminal = DEFAULT_TERMINAL;
+	const overlayOptions = (): OverlayOptions => ({ width: widthIn(options.width, terminal), maxHeight: "100%" });
 	const outcome = await ctx.ui.custom<Outcome<T>>(
 		(tui, piTheme, piKeybindings, done) => {
 			const keybindings = dialogKeybindings(piKeybindings);
+			terminal = terminalSizeOf(tui);
 			let settled = false;
 			const settle = (result: Outcome<T>) => {
 				if (settled) return;
 				settled = true;
 				done(result);
 			};
-			const rows = () => {
-				const reported = tui.terminal?.rows;
-				return Number.isFinite(reported) && reported > 0 ? Math.floor(reported) : 24;
-			};
-			const mounted = mountOpenTui(withKeyLabels(build((value) => settle({ ok: true, value })), keybindings, keys), {
-				width: options.width,
+			const rows = () => terminalSizeOf(tui).rows;
+			const mounted = mountOpenTui(withKeyLabels(build((value) => settle({ ok: true, value }), terminal), keybindings, keys), {
+				width: widthIn(options.width, terminal),
 				height: rows(),
 				theme: resolveTheme(piTheme),
 				fitContent: true,
@@ -203,7 +268,8 @@ async function showOpenTuiOverlay<T>(
 				dispose: () => mounted.unmount(),
 			}, keybindings, keys);
 		},
-		{ overlay: true, overlayOptions: { width: options.width, maxHeight: "100%" } },
+		// A width worked out from the terminal waits for the mount, which pi runs before it resolves these.
+		{ overlay: true, overlayOptions: typeof options.width === "function" ? overlayOptions : overlayOptions() },
 	);
 	if (!outcome.ok) throw outcome.error;
 	return outcome.value;
@@ -434,13 +500,12 @@ export async function openFindingsViewerDialog(ctx: ExtensionContext, markdown: 
 		await showDialog<void>(
 			ctx,
 			VIEWER_KEYS,
-			(done) => createElement(FindingsViewer, {
-				width: DIALOG_WIDTH.findings,
-				height: DIALOG_HEIGHT.findings,
+			(done, terminal) => createElement(FindingsViewer, {
+				...viewerSize(terminal),
 				markdown,
 				onClose: () => done(undefined),
 			}),
-			{ title: WAITING, width: DIALOG_WIDTH.findings, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
+			{ title: WAITING, width: viewerWidth, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
 		);
 	} catch (error) {
 		reportDialogFailure(ctx, "Verification findings", error);
@@ -462,7 +527,10 @@ export type DialogReviewDecision = "approve" | "keep" | "edit" | "chat";
 /** Wording for a review of something other than a MoA plan: a saved plan, a planning brief. */
 export type PlanReviewDialogLabels = ReviewLabels;
 
-/** The plan review's props: a MoA plan with its proposals and verdicts, or any other text with its own wording. */
+/**
+ * The plan review's props but its size, which comes from the terminal it opens in (`viewerSize`):
+ * a MoA plan with its proposals and verdicts, or any other text with its own wording.
+ */
 export function planReviewDialogProps(
 	planMarkdown: string,
 	info: PlanReviewInfo | undefined,
@@ -471,8 +539,6 @@ export function planReviewDialogProps(
 	labels?: PlanReviewDialogLabels,
 ) {
 	return {
-		width: DIALOG_WIDTH.planReview,
-		height: DIALOG_HEIGHT.planReview,
 		...(planName !== undefined ? { planName } : {}),
 		...(info ? { synthesizer: info.synthesizer } : {}),
 		proposers: info?.proposers ?? [],
@@ -503,11 +569,12 @@ export async function openPlanReviewDialog(
 		const result = await showDialog<ReviewDecision | undefined>(
 			ctx,
 			VIEWER_KEYS,
-			(done) => createElement(PlanReview, {
+			(done, terminal) => createElement(PlanReview, {
+				...viewerSize(terminal),
 				...planReviewDialogProps(planMarkdown, info, planName, allowChat, labels),
 				onDone: (decision: ReviewDecision) => done(decision),
 			}),
-			{ title: WAITING, width: DIALOG_WIDTH.planReview, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
+			{ title: WAITING, width: viewerWidth, maxHeight: DIALOG_MAX_HEIGHT, fallback: undefined },
 		);
 		return result === undefined ? undefined : reviewDecisionOf(result);
 	} catch (error) {
@@ -617,15 +684,16 @@ export interface ObserveDialogAgent {
 }
 
 /** The observer drawn from the session on every tick, so the transcript streams while it is open. */
-function LiveObserveOverlay({ session, agentsOf, done }: {
+function LiveObserveOverlay({ session, agentsOf, size, done }: {
 	session: ObserveSession;
 	agentsOf: (session: ObserveSession) => ObserveDialogAgent[];
+	/** The observer's full size, from the terminal it opened in. */
+	size: Room;
 	done: () => void;
 }) {
 	const tick = useLiveSession(session, done);
 	return createElement(ObserveOverlay, {
-		width: DIALOG_WIDTH.observe,
-		height: DIALOG_HEIGHT.observe,
+		...size,
 		title: session.title,
 		phase: session.phase === "synthesizing" ? "synthesizing" : "fan-out",
 		agents: agentsOf(session),
@@ -644,8 +712,8 @@ export async function openObserveOverlayDialog(
 		await showOpenTuiOverlay<void>(
 			ctx,
 			VIEWER_KEYS,
-			(done) => createElement(LiveObserveOverlay, { session, agentsOf, done: () => done(undefined) }),
-			{ width: DIALOG_WIDTH.observe, fallback: undefined },
+			(done, terminal) => createElement(LiveObserveOverlay, { session, agentsOf, size: viewerSize(terminal), done: () => done(undefined) }),
+			{ width: viewerWidth, fallback: undefined },
 		);
 	} catch (error) {
 		reportDialogFailure(ctx, "Observe overlay", error);

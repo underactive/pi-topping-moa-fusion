@@ -172,6 +172,17 @@ for (const key of [KEYS.escape, KEYS.ctrlC, "q", "Q"]) {
 	await pending;
 }
 
+// The observer takes 90% of the terminal it opens in, up to 140 columns: pi's overlay is as wide
+// as the dialog, and still may take every row.
+for (const [columns, width] of [[260, 140], [120, 108], [80, 80]]) {
+	const h = dialogHarness({ rows: 40, columns });
+	const pending = showObserveOverlay(h.ctx, makeSession(60));
+	await h.mounted();
+	assert.deepEqual(h.overlayOptions(), { width, maxHeight: "100%" }, `${columns} columns: the overlay is ${width} wide`);
+	h.send(KEYS.escape);
+	await pending;
+}
+
 // Outside TUI mode there is no overlay surface.
 {
 	let customCalls = 0;

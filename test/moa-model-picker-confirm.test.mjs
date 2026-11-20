@@ -435,7 +435,8 @@ try {
 		assert.match(h.row("Implementer"), /claude-opus-4-6 · thinking medium/);
 		assert.match(h.row("Verifier"), /claude-haiku-4-5 · thinking off/);
 		assert.match(h.text(), /✓ 2 proposers \+ 3 roles/, "a loaded roster satisfies readiness");
-		h.send(KEYS.enter); // a complete roster lands the focus on Start fan-out
+		assert.match(h.row("Load Roster"), /▸/, "a complete roster leaves the focus on Load Roster, not the action bar");
+		h.send(KEYS.tab, KEYS.enter); // Tab to the action bar, Start fan-out
 		const result = await pending;
 		assert.equal(result.mode, "moa");
 		assert.deepEqual(result.proposers, [haikuRef, opusRef]);

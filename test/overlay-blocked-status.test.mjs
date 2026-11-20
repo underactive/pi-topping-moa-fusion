@@ -72,7 +72,7 @@ for (const [name, run] of [
 	await h.mounted();
 	assert.equal(h.mounts.length, 1, `${name} opens exactly one custom component`);
 	assert.deepEqual({ ...h.options().blocked }, EXPECTED, `${name} reports the user as blocked`);
-	assert.equal(h.options().overlayOptions.maxHeight, "100%", `${name} may take every row`);
+	assert.equal(h.overlayOptions().maxHeight, "100%", `${name} may take every row`);
 	h.send(KEYS.escape);
 	await pending;
 }
