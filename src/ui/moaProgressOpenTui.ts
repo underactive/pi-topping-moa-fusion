@@ -1,6 +1,6 @@
 /**
  * The MoA progress table as the generated `MoaTable` draws it (`./generated/moa/progress.ts`,
- * from the opentui-dialogs mockup).
+ * from the mockup in `../pi-topping-mockups`).
  *
  * Hand-written. `renderMoaTable` turns what `MoaProgressTableComponent` reads — the widget's
  * rows, phase models and run clock, plus the meter traces and formatted transcript previews the

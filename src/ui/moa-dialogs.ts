@@ -1,6 +1,6 @@
 /**
  * Adapters between the extension's call sites and the generated `/moa/*` dialogs
- * (converted from `../opentui-dialogs`).
+ * (converted from `../pi-topping-mockups`).
  *
  * Hand-written. Each `open*` function builds a generated dialog's props from the extension's
  * state and maps the result back into the shape the call sites consume. The dialogs lay

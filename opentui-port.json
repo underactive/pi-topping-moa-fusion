@@ -1,5 +1,5 @@
 {
-  "source": "../opentui-dialogs/src",
+  "source": "../pi-topping-mockups/src",
   "out": "src/ui/generated",
   "files": [
     "ui.tsx",
@@ -28,7 +28,7 @@
   "theme": "./theme",
   "dataModules": ["moa/data", "moa/run", "splash/data"],
   "entries": [],
-  "parity": "../opentui-dialogs/parity",
+  "parity": "../pi-topping-mockups/parity",
   "cases": [
     "moa-settings",
     "moa-roster",

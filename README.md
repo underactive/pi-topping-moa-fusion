@@ -484,7 +484,7 @@ src/
 │   ├── verdicts.ts
 │   └── planlessRetry.ts
 └── ui/
-    ├── generated/           # Dialogs ported from the ../opentui-dialogs mockups (`npm run port:ui`); do not edit
+    ├── generated/           # Dialogs ported from the mockups in ../pi-topping-mockups (`npm run port:ui`); do not edit
     ├── moa-dialogs.ts       # Adapters: extension state into each generated dialog's props, its result back
     ├── dialogKeys.ts        # pi's keybindings for the dialogs: rebound keys in, the key rows' labels out
     ├── chrome.ts            # The UI tick, spinners and text-wrapping helpers
