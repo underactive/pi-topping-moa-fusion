@@ -93,8 +93,7 @@ export interface RunSingleAgentOptions {
 	 * `usage.contextTokens` (the latest turn's total context size) — so a progress
 	 * widget can show a growing context-usage bar while the agent works.
 	 * `contextTokens` advances from `message_update` usage, authoritative
-	 * `message_end` usage, and the stderr beacon; see
-	 * docs/handoff-bridge-live-context.md.
+	 * `message_end` usage, and the stderr beacon.
 	 */
 	onProgress?: (result: SingleResult) => void;
 	/**
