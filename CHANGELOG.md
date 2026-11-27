@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The fan-out table's phase band animates a comet along the rule under the active phase's card while the run is live, as in pi-topping-persona-audit's progress table. The rest of the rule, and the rule of a finished run, stay plain. The dialog's size is unchanged.
+
 ## [0.7.0]
 
 ### Added

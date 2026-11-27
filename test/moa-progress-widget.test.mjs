@@ -735,7 +735,11 @@ function makeWidget(mode = "tui", planName = PLAN_NAME) {
 	const models = strip(lines[FIRST_BODY_ROW + 1]);
 	assert.match(names, /Plan.*Synthesize.*Implement.*Verify/, "the band names every phase in order");
 	assert.match(models, /2 proposers.*gemini-3-pro.*claude-opus-4.*gpt-5/, "under each phase its model without the provider; proposers that do not fit are counted");
-	assert.match(strip(lines[FIRST_BODY_ROW + 2]), /^▌ ─{96}\s*$/, "the band closes with a rule");
+	const rule = strip(lines[FIRST_BODY_ROW + 2]);
+	assert.match(rule, /^▌ [─━]{96}\s*$/, "the band closes with a rule");
+	// Plan is active and owns the first of four 23-column cards: the comet runs along that card's stretch of the rule only.
+	assert.match(rule.slice(2, 25), /━/, "a comet runs along the active phase's part of the rule");
+	assert.doesNotMatch(rule.slice(25), /━/, "the rest of the rule stays plain");
 	assert.equal(visibleWidth(lines[FIRST_BODY_ROW]), 100, "the band fills the row exactly");
 
 	// Fan-out makes Plan active: the first row stays a solid accent chip in ink. The model row
