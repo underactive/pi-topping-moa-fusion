@@ -12,7 +12,7 @@
  * can check them without a terminal.
  */
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
-import { isKeyRelease, Key, matchesKey, type OverlayOptions } from "@earendil-works/pi-tui";
+import { isKeyRelease, Key, matchesKey, type OverlayOptions, type TuiMouseEvent, type TuiMouseEventResult } from "@earendil-works/pi-tui";
 import { AUTO_CLASSIFIER } from "@underactive/pi-topping-primitives/classifier";
 import { getModelCatalogue } from "@underactive/pi-topping-primitives/models";
 import { mountOpenTui, showOpenTuiDialog, type OpenTuiDialogOptions } from "@underactive/pi-topping-opentui/host";
@@ -154,6 +154,70 @@ export type SlotHighlight = { ref?: ModelRef; thinking?: ThinkingLevel } | undef
 
 type Outcome<T> = { ok: true; value: T } | { ok: false; error: unknown };
 
+/**
+ * MoA's dialogs on screen in one pi UI, in the order they opened: the last one is on top.
+ *
+ * pi sends a pointer event to the overlay under the pointer, whatever has the keyboard. With the
+ * observer open over the cancel list (F3 after F4, or the other way round), a click on a cell of
+ * the lower one that the upper one leaves uncovered would act on a dialog the keys cannot reach.
+ * So every dialog this module shows takes a place here while it is on screen, and only the top
+ * one hands the mouse to its mount. This is not a focus test: the top dialog stays active while
+ * pi's editor has the keyboard. Kept per pi UI, so two sessions never see each other's dialogs.
+ *
+ * What it does not know: a dialog another extension shows, or a second loaded copy of this
+ * module. And it follows opening and closing only. No host here keeps its overlay's handle, so
+ * none is hidden or brought to the front while it is open; a host that starts to must tell this
+ * list.
+ */
+const openDialogs = new WeakMap<object, object[]>();
+
+/** A dialog's place among MoA's dialogs in one pi UI, from when it opens until `leave`. */
+interface DialogPlace {
+	/** No other dialog of MoA's opened after this one and is still on screen. False after `leave`. */
+	isTop(): boolean;
+	/** The dialog closed. Safe to call again, and in any order among the open dialogs. */
+	leave(): void;
+}
+
+function enterDialogStack(ui: object): DialogPlace {
+	const place = {};
+	const stack = openDialogs.get(ui) ?? [];
+	openDialogs.set(ui, stack);
+	stack.push(place);
+	return {
+		isTop: () => stack.at(-1) === place,
+		leave: () => {
+			const index = stack.indexOf(place);
+			if (index >= 0) stack.splice(index, 1);
+		},
+	};
+}
+
+/**
+ * `component` taking the mouse only while it is MoA's top dialog in `ui`, and leaving the stack
+ * when pi disposes it. Under another of MoA's dialogs it answers without asking its mount: a
+ * press and a wheel notch end there, so neither the dialog nor what lies behind it reacts, and
+ * the rest of a gesture is left to pi. Mutated, so pi's reference stays the component. Returns
+ * its place.
+ */
+function topDialogOnly<C extends object>(component: C, ui: object): DialogPlace {
+	const target = component as { handleMouse?: (event: TuiMouseEvent) => TuiMouseEventResult | undefined; dispose?: () => void };
+	const place = enterDialogStack(ui);
+	if (typeof target.handleMouse === "function") {
+		const handle = target.handleMouse.bind(target);
+		target.handleMouse = (event) => {
+			if (place.isTop()) return handle(event);
+			return event.type === "press" || event.type === "wheel" ? { handled: true } : undefined;
+		};
+	}
+	const dispose = target.dispose?.bind(target);
+	target.dispose = () => {
+		place.leave();
+		dispose?.();
+	};
+	return place;
+}
+
 /** `options` with its width replaced by `width()`, resolved when pi shows the overlay. */
 function withOverlayWidth(options: OverlayOptions | (() => OverlayOptions), width: () => number): () => OverlayOptions {
 	return () => ({ ...(typeof options === "function" ? options() : options), width: width() });
@@ -176,6 +240,8 @@ function showDialog<T>(
 ): Promise<T> {
 	let keybindings: DialogKeybindings | undefined;
 	let terminal = DEFAULT_TERMINAL;
+	// Set by the factory and called once the dialog is over; see `showOpenTuiOverlay`.
+	let release: (() => void) | undefined;
 	const { width } = options;
 	const custom: ExtensionContext["ui"]["custom"] = (factory, customOptions) => {
 		const sized = typeof width === "function" && customOptions?.overlayOptions
@@ -185,10 +251,20 @@ function showDialog<T>(
 			(tui, theme, piKeybindings, done) => {
 				keybindings = dialogKeybindings(piKeybindings);
 				terminal = terminalSizeOf(tui);
-				const component = factory(tui, theme, piKeybindings, done);
-				return component instanceof Promise
-					? component.then((ready) => followKeybindings(ready, keybindings, keys))
-					: followKeybindings(component, keybindings, keys);
+				// A dialog that finished before it was shown never takes a place: pi drops its component.
+				let over = false;
+				let place: DialogPlace | undefined;
+				const component = factory(tui, theme, piKeybindings, (result) => {
+					over = true;
+					place?.leave();
+					done(result);
+				});
+				const shown = <C extends object>(ready: C): C => {
+					if (!over) place = topDialogOnly(ready, tui);
+					release = () => (ready as { dispose?: () => void }).dispose?.();
+					return followKeybindings(ready, keybindings, keys);
+				};
+				return component instanceof Promise ? component.then(shown) : shown(component);
 			},
 			tag ? ({ ...sized, ...tag } as typeof customOptions) : sized,
 		);
@@ -198,7 +274,7 @@ function showDialog<T>(
 		{ mode: ctx.mode, ui: { custom } },
 		(done) => withKeyLabels(build(done, terminal), keybindings, keys),
 		{ ...options, width: widthIn(width, terminal) },
-	);
+	).finally(() => release?.());
 }
 
 /**
@@ -226,14 +302,21 @@ async function showOpenTuiOverlay<T>(
 	if (ctx.mode !== "tui") return options.fallback;
 	let terminal = DEFAULT_TERMINAL;
 	const overlayOptions = (): OverlayOptions => ({ width: widthIn(options.width, terminal), maxHeight: "100%" });
+	// Set by the factory: disposes the component, which takes the dialog off MoA's stack and
+	// unmounts it. Called once `ui.custom` is over, however it ended, because pi does not dispose a
+	// component it never showed: a show that failed, or a dialog that closed between the factory
+	// and the show. Such a dialog would otherwise stay on top of the stack with its timers running.
+	let release: (() => void) | undefined;
 	const outcome = await ctx.ui.custom<Outcome<T>>(
 		(tui, piTheme, piKeybindings, done) => {
 			const keybindings = dialogKeybindings(piKeybindings);
 			terminal = terminalSizeOf(tui);
 			let settled = false;
+			let place: DialogPlace | undefined;
 			const settle = (result: Outcome<T>) => {
 				if (settled) return;
 				settled = true;
+				place?.leave();
 				done(result);
 			};
 			const rows = () => terminalSizeOf(tui).rows;
@@ -251,7 +334,7 @@ async function showOpenTuiOverlay<T>(
 			// The first render is synchronous: a dialog that finished before it was shown is
 			// taken down here, because pi drops such a component without disposing it.
 			if (settled) mounted.unmount();
-			return followKeybindings({
+			const component = followKeybindings({
 				render: (width: number) => {
 					mounted.resize(width, rows());
 					return mounted.lines();
@@ -264,13 +347,27 @@ async function showOpenTuiOverlay<T>(
 						settle({ ok: false, error });
 					}
 				},
+				// The component and the mount share their origin and their bounds, so the event goes on as
+				// it came, and so does the answer: dropping it would leave a press and the wheel unhandled.
+				handleMouse: (event: TuiMouseEvent): TuiMouseEventResult | undefined => {
+					try {
+						return mounted.handleMouse(event);
+					} catch (error) {
+						settle({ ok: false, error });
+						return undefined;
+					}
+				},
 				invalidate: () => mounted.setTheme(resolveTheme(piTheme)),
 				dispose: () => mounted.unmount(),
 			}, keybindings, keys);
+			// A dialog that finished before it was shown never takes a place: pi drops its component.
+			if (!settled) place = topDialogOnly(component, tui);
+			release = () => component.dispose();
+			return component;
 		},
 		// A width worked out from the terminal waits for the mount, which pi runs before it resolves these.
 		{ overlay: true, overlayOptions: typeof options.width === "function" ? overlayOptions : overlayOptions() },
-	);
+	).finally(() => release?.());
 	if (!outcome.ok) throw outcome.error;
 	return outcome.value;
 }
@@ -740,25 +837,27 @@ export interface WorkingDialogSession {
 }
 
 /** The card redrawn every tick, so the spinner turns, the detail shimmers and the clock runs. */
-function LiveWorkingOverlay({ props, session, startedAt, done }: {
+function LiveWorkingOverlay({ props, session, startedAt, done, skip }: {
 	props: WorkingDialogProps;
 	session: WorkingDialogSession;
 	startedAt: number;
 	done: () => void;
+	/** A press on the card's button: what the confirm and cancel keys do. */
+	skip: () => void;
 }) {
 	const tick = useLiveSession(session, done);
 	// The work can settle before pi mounts the card; close it as soon as it is up.
 	useEffect(() => {
 		if (session.closeRequested) done();
 	}, [session, done]);
-	return createElement(WorkingOverlay, { width: DIALOG_WIDTH.working, ...props, elapsedMs: Date.now() - startedAt, spin: tick });
+	return createElement(WorkingOverlay, { width: DIALOG_WIDTH.working, ...props, elapsedMs: Date.now() - startedAt, spin: tick, onSkip: skip });
 }
 
 /**
  * Generated working card, matching `showWorkingOverlay`'s contract. Does not report the user as
- * blocked: the work continues without them. The user's confirm and cancel keys (Enter and Esc by
- * default, as the card's key row says) call `onSkip` and close it; every other key is swallowed,
- * so stray typing does not queue into whatever mounts next.
+ * blocked: the work continues without them. A press on its button, and the user's confirm and
+ * cancel keys (Enter and Esc by default, as the card's key row says), call `onSkip` and close it;
+ * every other key is swallowed, so stray typing does not queue into whatever mounts next.
  */
 export async function openWorkingOverlayDialog(
 	ctx: ExtensionContext,
@@ -771,7 +870,16 @@ export async function openWorkingOverlayDialog(
 		await showOpenTuiOverlay<void>(
 			ctx,
 			SELECT_KEYS,
-			(done) => createElement(LiveWorkingOverlay, { props, session, startedAt, done: () => done(undefined) }),
+			(done) => createElement(LiveWorkingOverlay, {
+				props,
+				session,
+				startedAt,
+				done: () => done(undefined),
+				skip: () => {
+					onSkip();
+					done(undefined);
+				},
+			}),
 			{
 				width: DIALOG_WIDTH.working,
 				fallback: undefined,

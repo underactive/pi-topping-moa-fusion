@@ -61,6 +61,18 @@
     "moa-plan-review-compact",
     "moa-findings-compact",
     "moa-table-compact",
-    "moa-prompt-compact"
+    "moa-prompt-compact",
+    "moa-cancel-mouse",
+    "moa-conflict-mouse",
+    "moa-extension-select-mouse",
+    "moa-findings-mouse",
+    "moa-model-picker-mouse",
+    "moa-observe-mouse",
+    "moa-plan-review-mouse",
+    "moa-preflight-mouse",
+    "moa-prompt-mouse",
+    "moa-roster-mouse",
+    "moa-settings-mouse",
+    "moa-slots-debate-mouse"
   ]
 }
