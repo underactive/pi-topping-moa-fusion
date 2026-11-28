@@ -9,6 +9,8 @@
 ### Changed
 
 - The fan-out table's phase band animates a comet along the rule under the active phase's card while the run is live, as in pi-topping-persona-audit's progress table. The rest of the rule, and the rule of a finished run, stay plain. The dialog's size is unchanged.
+- Verified compatibility with pi 1.7.0 (including 1.6.1): no pi export this extension imports was removed or changed, and typecheck and the full test suite pass against 1.7.0. Pi 1.6.1 removed `SettingsManager.getShowCacheMissNotices()` / `setShowCacheMissNotices()`; this extension does not use them. Pi 1.7.0 removed install telemetry (`SettingsManager.getEnableInstallTelemetry()` / `setEnableInstallTelemetry()`, `PI_TELEMETRY`); this extension does not use them. Pi 1.6.0's `render(): readonly string[]` rule still holds: `MoaProgressWidget.render` returns a fresh array and this extension subclasses no `Container`.
+- Updated all four pi development dependencies from 1.6.0 to 1.7.0.
 
 ## [0.7.0]
 

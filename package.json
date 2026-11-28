@@ -53,18 +53,18 @@
     "typebox": "*"
   },
   "devDependencies": {
-    "@earendil-works/pi-agent-core": "1.6.0",
-    "@earendil-works/pi-ai": "1.6.0",
-    "@earendil-works/pi-coding-agent": "1.6.0",
-    "@earendil-works/pi-tui": "1.6.0",
+    "@earendil-works/pi-agent-core": "1.7.0",
+    "@earendil-works/pi-ai": "1.7.0",
+    "@earendil-works/pi-coding-agent": "1.7.0",
+    "@earendil-works/pi-tui": "1.7.0",
     "@types/node": "^24.0.0",
     "@types/react": "^19.3.0",
-    "@underactive/pi-topping-opentui-tools": "0.14.4",
+    "@underactive/pi-topping-opentui-tools": "0.15.0",
     "typebox": "^1.3.3",
     "typescript": "^5.9.3"
   },
   "dependencies": {
-    "@underactive/pi-topping-opentui": "0.14.4",
-    "@underactive/pi-topping-primitives": "0.13.0"
+    "@underactive/pi-topping-opentui": "0.15.0",
+    "@underactive/pi-topping-primitives": "0.15.0"
   }
 }
