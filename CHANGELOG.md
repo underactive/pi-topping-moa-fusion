@@ -2,9 +2,11 @@
 
 ## [Unreleased]
 
+## [0.8.0]
+
 ### Added
 
-- The MoA Fusion dialogs can be used with the mouse in fullscreen mode: the settings and the roster manager, the pre-flight with its roster list and model pickers, the opinion and debate slot pickers, the prompt editor's buttons, the plan review, the conflict review, the verification findings, the select prompts, the cancel list, the observer and the working card's skip button. A click on a button, a row, a tab chip or a pane does what the keys do there, and the wheel moves the list or scrolls the text under the pointer. A click on the prompt editor's text focuses the editor and does not place the caret. The text of a plan, of the findings and of the observer stays selectable, so a click on it does nothing, and the fan-out table has nothing to click. When the observer and the cancel list are open over one another (`F3` and `F4`), only the upper one answers the mouse. The keyboard works as before, regular mode has no mouse, and the dialogs look the same. This needs the mouse support of `@underactive/pi-topping-opentui` and `@underactive/pi-topping-opentui-tools`, which is not published yet: both dependencies still name `0.14.4` and are to be raised when it is.
+- The MoA Fusion dialogs can be used with the mouse in fullscreen mode: the settings and the roster manager, the pre-flight with its roster list and model pickers, the opinion and debate slot pickers, the prompt editor's buttons, the plan review, the conflict review, the verification findings, the select prompts, the cancel list, the observer and the working card's skip button. A click on a button, a row, a tab chip or a pane does what the keys do there, and the wheel moves the list or scrolls the text under the pointer. A click on the prompt editor's text focuses the editor and does not place the caret. The text of a plan, of the findings and of the observer stays selectable, so a click on it does nothing, and the fan-out table has nothing to click. When the observer and the cancel list are open over one another (`F3` and `F4`), only the upper one answers the mouse. The keyboard works as before, regular mode has no mouse, and the dialogs look the same. This needs the mouse support of `@underactive/pi-topping-opentui` and `@underactive/pi-topping-opentui-tools`, which shipped in 0.15.0, to which both dependencies are raised.
 
 ### Changed
 
