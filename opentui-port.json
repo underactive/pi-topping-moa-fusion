@@ -73,6 +73,7 @@
     "moa-prompt-mouse",
     "moa-roster-mouse",
     "moa-settings-mouse",
-    "moa-slots-debate-mouse"
+    "moa-slots-debate-mouse",
+    "splash-model-picker-filter-tab"
   ]
 }
