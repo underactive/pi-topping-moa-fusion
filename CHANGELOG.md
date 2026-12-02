@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.9.0]
+
 ### Changed
 
 - The model picker pages the model list with PgUp and PgDn, clamped at the first and last model, including while the filter is open, and jumps the thinking pane to its first or last level. The key row names those keys where it still fits on one row; at 80 columns that hint is left out so the dialog stays 24 rows. The dialog's size is unchanged.
