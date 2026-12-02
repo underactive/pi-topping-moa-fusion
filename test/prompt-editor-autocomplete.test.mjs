@@ -136,6 +136,20 @@ try {
 		await pending;
 	}
 
+	// A line wider than the box wraps at word boundaries instead of being cut at the right edge.
+	{
+		const h = dialogHarness({ cwd: fixture, rows: 24, columns: 80 });
+		const words = Array.from({ length: 30 }, (_, i) => `word${i}`);
+		const pending = showPromptEditor(h.ctx, "Prompt");
+		await h.mounted();
+		h.send(words.join(" "));
+		const frame = h.text(80);
+		for (const word of words) assert.match(frame, new RegExp(`\\b${word}\\b`), `${word} is drawn, not clipped`);
+		assert.match(frame, /line 1 of 1/, "wrapping does not add buffer lines");
+		h.send(KEYS.enter);
+		assert.equal(await pending, words.join(" "), "the submitted text has no inserted line breaks");
+	}
+
 	// Outside TUI mode pi's own editor is used.
 	{
 		let customCalled = false;

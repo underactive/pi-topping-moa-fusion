@@ -9,6 +9,7 @@
 ### Fixed
 
 - The model picker: Tab and Shift+Tab while the filter is open close the filter and move to the next or previous pane in one press. Before, the first press only closed the filter and left the focus on the model list.
+- The prompt editor (the plan-mode prompt and the plan editor) wraps a line wider than its box at word boundaries, and cuts a word only when the word is wider than the box. Before, the editor drew each line as a single row and cut it at the right edge, so a long prompt was hidden past the box. The text was still kept and submitted. Wrapping only changes how the text is drawn: the submitted text has no added line breaks, and the line counter still counts lines you typed. The dialog's size is unchanged.
 
 ## [0.8.0]
 
